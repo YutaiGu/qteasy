@@ -2340,6 +2340,19 @@ LIXINGREN_API_MAP = {
 }
 
 SHARADAR_API_MAP = {
-    'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
-        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
+    'us_ticker_change':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；按年分段是任务粒度
+        ['us_ticker_change', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
+    'us_stock_daily':  # 自算(自保)：真实原始价，只读本地 Sharadar 原样表，不调 API；完整性由第 8 列三张表保证
+        ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
+    'us_stock_indicator':  # 自算(自保)：市值估值照 sharadar_daily，股本 = 市值 ÷ 真实原始价；只读本地表
+        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
+    'sharadar_stocks':  # [已审 20261025] stocks：from/to 两端包含(实测)；不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按日期倒序
+        # 不复权(closeunadj)和全复权(closeadj)只有收盘价，开高低量是拆股调整的(文档 FAQ)，真实开高低由转换函数按比例换算
+        ['sharadar_stocks', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
+    'sharadar_daily':  # [已审 20261024] daily：from/to 两端包含(实测)；默认 10000 行
+        ['sharadar_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
+    'sharadar_actions':  # [已审 20261024] 与 us_ticker_change 同一个接口
+        ['sharadar_actions', 'none', 'none', '', '', 'Y', '60', 'us_stock_basic'],
+    'sharadar_spinoffs':  # [已审 20261024] 与 us_ticker_change 同一个接口
+        ['sharadar_spinoffs', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
 }

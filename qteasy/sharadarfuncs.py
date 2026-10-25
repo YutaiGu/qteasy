@@ -15,6 +15,7 @@ import time
 import warnings
 
 import requests
+import numpy as np
 import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
@@ -137,47 +138,187 @@ def _to_shr_ticker(ts_code: str) -> str:
     return ts_code.replace('-', '.')
 
 
-def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """美股每日估值指标(Sharadar daily)，[start, end] 左右闭；总股本 = 总市值 / 本地 us_stock_daily 当日收盘价(不复权)。
-
-    市值口径：拆股当天调整；财报股数在 10-Q/10-K 申报日切换(无未来函数)；多类股按全部类别折算合计，一家公司只在主类别
-    代码下有行(GOOG、BF-A 这类次要类别返回空)；分拆不往回除；ADR 按 ADS 份数(与 ADR 股价同口径)。
-    pe、ps 用最近 4 个季度合计(AAPL 实测)，存 pe_ttm、ps_ttm(同港股 hk_indicators)；ev = 市值 + 债务 − 现金。
-    套餐只有滚动 5 年，更早的不返回。区间里没有交易日、Sharadar 没有这个代码、次要类别时，接口返回空表，函数返回空。
-    流通股本、换手率没有，留空。
+def us_ticker_change(start: str = None, end: str = None) -> pd.DataFrame:
+    """美股代码变更(Sharadar actions)，[start, end] 左右闭，只留本地 us_stock_basic 里的代码。
+    每次改名两行：ticker 都是现在的代码(来源把历史挪到新代码下)，tickerchangefrom 的 contraticker 是旧代码，
+    tickerchangeto 的是当时改成的代码；按(代码, 日期)合成一行。value、contraname 这两列对改名没有值，不存。
     """
-    if ts_code is None:
-        return pd.DataFrame()
-    fields = {'date': 'date', 'marketcap': 'musd', 'ev': 'musd', 'pe': 'num', 'pb': 'num', 'ps': 'num',
-              'evebit': 'num', 'evebitda': 'num'}   # 除 ticker、lastupdated(Sharadar 自己的维护日期，不是这只股票的数据)外的全部字段
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
-    raw = guard('daily', dict(ts_code=_to_shr_ticker(ts_code), start=start, end=end),
-                lambda ts_code, start, end:
-                _shr_get('daily', ticker=ts_code, **{'from': start, 'to': end}),
+    raw = guard('actions', dict(start=start, end=end),
+                lambda start, end:
+                _shr_get('actions', action='tickerchangefrom,tickerchangeto', **{'from': start, 'to': end}),
                 fmt='%Y-%m-%d')
-    raw = _frame(raw, fields)
+    raw = _frame(raw, {'date': 'date', 'action': 'str', 'ticker': 'str', 'name': 'str', 'contraticker': 'str'})
+    from qteasy import QT_DATA_SOURCE
+    codes = {_to_shr_ticker(c): c for c in QT_DATA_SOURCE.read_table_data('us_stock_basic').index}
+    if not codes:
+        raise RuntimeError('us_ticker_change is filtered by us_stock_basic, which is empty')
+    raw = raw[raw['ticker'].isin(codes)]
+    if raw['date'].isna().any():   # 日期缺失是数据源的脏数据：丢弃并警告
+        warnings.warn(f'sharadar actions tickerchange: dropped {raw["date"].isna().sum()} records without date')
+        raw = raw[raw['date'].notna()]
+    if raw.empty:
+        return pd.DataFrame()
+    pair = raw.pivot_table(index=['ticker', 'date', 'name'], columns='action', values='contraticker', aggfunc='first').reset_index()
+    return pd.DataFrame({
+        'ts_code':     pair['ticker'].map(codes),
+        'change_date': pair['date'],
+        'old_code':    pair.get('tickerchangefrom'),
+        'new_code':    pair.get('tickerchangeto'),
+        'name':        pair['name'],
+    })
+
+
+def _local_codes():
+    """本地 us_stock_basic 的代码：Sharadar 写法 → 本库写法。"""
+    from qteasy import QT_DATA_SOURCE
+    codes = {_to_shr_ticker(c): c for c in QT_DATA_SOURCE.read_table_data('us_stock_basic').index}
+    if not codes:
+        raise RuntimeError('filtered by us_stock_basic, which is empty')
+    return codes
+
+
+def _shr_by_ticker(table: str, ts_code: str, start: str, end: str, fields: dict) -> pd.DataFrame:
+    """逐股按 [start, end] 拉一张 Sharadar 表，原样返回(键名换成 ts_code / trade_date)。"""
+    start = regulate_date_format(start, force_format='date') if start else None
+    end = regulate_date_format(end, force_format='date') if end else None
+    raw = guard(table, dict(ts_code=_to_shr_ticker(ts_code), start=start, end=end),
+                lambda ts_code, start, end: _shr_get(table, ticker=ts_code, **{'from': start, 'to': end}),
+                fmt='%Y-%m-%d')
+    raw = _frame(raw, {'date': 'date', **fields})
     if raw['date'].isna().any():
-        warnings.warn(f'sharadar daily {ts_code}: {raw["date"].isna().sum()} rows without date dropped')
+        warnings.warn(f'sharadar {table} {ts_code}: {raw["date"].isna().sum()} rows without date dropped')
         raw = raw.dropna(subset=['date'])
     if raw.empty:
         return pd.DataFrame()
-    res = pd.DataFrame({
-        'ts_code':    ts_code,
-        'trade_date': raw['date'].values,
-        'total_mv':   raw['marketcap'].values,
-        'ev':         raw['ev'].values,
-        'pe_ttm':     raw['pe'].values,
-        'pb':         raw['pb'].values,
-        'ps_ttm':     raw['ps'].values,
-        'ev_ebit':    raw['evebit'].values,
-        'ev_ebitda':  raw['evebitda'].values,
-    })
-    from qteasy import QT_DATA_SOURCE
-    daily = QT_DATA_SOURCE.read_table_data('us_stock_daily', shares=ts_code, start=start, end=end,
-                                           primary_key_in_index=False)
-    if not daily.empty:
-        close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index('trade_date')['close']
-        res['total_share'] = res['total_mv'] / res['trade_date'].map(close).astype('float64')
-    return res
+    return raw.rename(columns={'date': 'trade_date'}).assign(ts_code=ts_code)[['ts_code', 'trade_date', *fields]]
 
+
+def sharadar_stocks(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """Sharadar stocks 原样：open/high/low/close/volume 按拆股调整，closeunadj 不按拆股调(送股、ADR 比例变化会往回除)，
+    closeadj 全复权。真实原始价由转换函数从 closeunadj、daily 市值和 split 推出。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    return _shr_by_ticker('stocks', ts_code, start, end,
+                          {c: 'num' for c in ('open', 'high', 'low', 'close', 'volume', 'closeadj', 'closeunadj')})
+
+
+def sharadar_daily(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """Sharadar daily 原样：市值、EV 换成美元(接口是百万美元)，估值倍数照存。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    return _shr_by_ticker('daily', ts_code, start, end,
+                          {'marketcap': 'musd', 'ev': 'musd', 'pe': 'num', 'pb': 'num', 'ps': 'num', 'evebit': 'num', 'evebitda': 'num'})
+
+
+def _shr_actions(kinds: tuple, start: str, end: str, keep_contra: bool) -> pd.DataFrame:
+    """actions 全市场按 [start, end] 拉指定几类，只留 us_stock_basic 里的代码；去掉 name / contraname。"""
+    start = regulate_date_format(start, force_format='date') if start else None
+    end = regulate_date_format(end, force_format='date') if end else None
+    raw = guard('actions', dict(start=start, end=end, kinds=kinds),
+                lambda start, end, kinds: _shr_get('actions', action=','.join(kinds), **{'from': start, 'to': end}),
+                fmt='%Y-%m-%d')
+    raw = _frame(raw, {'date': 'date', 'action': 'str', 'ticker': 'str', 'value': 'num', 'contraticker': 'str'})
+    codes = _local_codes()
+    raw = raw[raw['ticker'].isin(codes)]
+    dirty = raw['date'].isna() | raw['value'].isna() | (raw['contraticker'].isna() if keep_contra else False)
+    if dirty.any():   # 主键或数值缺失是数据源自己的脏数据：丢弃并警告，不报错
+        warnings.warn(f'sharadar actions {kinds}: dropped {dirty.sum()} records without date/value/contraticker: '
+                      f'{sorted(set(raw.loc[dirty, "ticker"]))[:5]}')
+        raw = raw[~dirty]
+    if raw.empty:
+        return pd.DataFrame()
+    res = pd.DataFrame({'ts_code': raw['ticker'].map(codes), 'trade_date': raw['date'], 'action': raw['action']})
+    if keep_contra:
+        res['contraticker'] = raw['contraticker']
+    res['value'] = raw['value']
+    return res.reset_index(drop=True)
+
+
+def sharadar_actions(start: str = None, end: str = None) -> pd.DataFrame:
+    """Sharadar actions 原样，三类：split / adrratiosplit(比例 = 拆后 ÷ 拆前)、dividend(每股金额，按之后的拆股调整过)。"""
+    return _shr_actions(('split', 'adrratiosplit', 'dividend'), start, end, keep_contra=False)
+
+
+def sharadar_spinoffs(start: str = None, end: str = None) -> pd.DataFrame:
+    """Sharadar actions 原样，分拆三类：spinoff(每股配发子公司股数)、spinoffdividend(每股价值)、spunofffrom(子公司侧)；
+    同日可分拆多个子公司，contraticker 进主键。"""
+    return _shr_actions(('spinoff', 'spinoffdividend', 'spunofffrom'), start, end, keep_contra=True)
+
+
+def _true_close(ts_code: str) -> pd.DataFrame:
+    """从本地 sharadar_stocks / sharadar_daily / sharadar_actions 还原真实收盘价，返回按日期索引的表(含 Sharadar 原列和 marketcap)。
+
+    Sharadar 的 closeunadj 不按拆股调整；股票池内 5 年 110 次 split 全是真实跳空，没有被吸收进价格的。这里仍按规则识别，
+    以防以后出现：被吸收的事件之前整段 ÷ r、股数 × r、市值不变。识别：split 行当天 股数(市值 ÷ closeunadj)按 r 变了 → 价格是真的；股数没变 → 被吸收。
+    真实收盘 = closeunadj × 之后所有被吸收事件的 r 连乘。日更写入的是当天的 closeunadj，当天就是真实价，写入后不改。
+    """
+    from qteasy import QT_DATA_SOURCE as ds
+    px = ds.read_table_data('sharadar_stocks', shares=ts_code, primary_key_in_index=False)
+    if px.empty:
+        return pd.DataFrame()
+    px = px.assign(trade_date=pd.to_datetime(px['trade_date'])).set_index('trade_date').sort_index()
+    mc = ds.read_table_data('sharadar_daily', shares=ts_code, primary_key_in_index=False)
+    px['marketcap'] = (mc.assign(trade_date=pd.to_datetime(mc['trade_date'])).set_index('trade_date')['marketcap']
+                       .reindex(px.index) if not mc.empty else np.nan)
+    shares = px['marketcap'] / px['closeunadj']
+    px['restore'] = 1.0
+    ev = ds.read_table_data('sharadar_actions', shares=ts_code, primary_key_in_index=False)
+    ev = ev[ev['action'] == 'split'] if not ev.empty else ev   # adrratiosplit 不是 ADS 价格事件(HMC：换比例与母股拆股同日，ADS 价不变)
+    for t, r in zip(pd.to_datetime(ev['trade_date']), ev['value']) if not ev.empty else []:
+        i = px.index.searchsorted(t)
+        if i == 0 or i >= len(px) or not r > 0:
+            continue
+        before, after = shares.iloc[i - 1], shares.iloc[i]
+        if pd.isna(before) or pd.isna(after):                   # 次要类别没有 daily：退而看价格当天有没有按 1/r 跳
+            before, after = 1.0, px['closeunadj'].iloc[i - 1] / px['closeunadj'].iloc[i]
+        if abs(np.log(after / before)) < abs(np.log(r)) / 2:     # 股数(或价格)没按 r 变：事件已被吸收进价格
+            px.loc[px.index < px.index[i], 'restore'] *= r
+    px['true_close'] = px['closeunadj'] * px['restore']
+    return px
+
+
+def us_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """美股真实原始价(转换)：收盘 = 还原后的 closeunadj；开高低从拆股调整价按 真实收盘 ÷ 拆股调整收盘 换回；
+    成交量照 Sharadar(拆股调整)。只读本地 Sharadar 原样表，不调 API。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    px = _true_close(ts_code)
+    if px.empty:
+        return pd.DataFrame()
+    if start:
+        px = px[px.index >= pd.Timestamp(regulate_date_format(start, force_format='date'))]
+    if end:
+        px = px[px.index <= pd.Timestamp(regulate_date_format(end, force_format='date'))]
+    k = px['true_close'] / px['close']
+    return pd.DataFrame({'ts_code': ts_code, 'trade_date': px.index, 'open': (px['open'] * k).values,
+                         'high': (px['high'] * k).values, 'low': (px['low'] * k).values,
+                         'close': px['true_close'].values, 'vol': px['volume'].values})
+
+
+def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """美股每日市值估值(转换)：市值和估值倍数照 sharadar_daily，总股本 = 市值 ÷ 真实原始价(同源，口径一致)。只读本地表。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    px = _true_close(ts_code)
+    if px.empty:
+        return pd.DataFrame()
+    from qteasy import QT_DATA_SOURCE as ds
+    mc = ds.read_table_data('sharadar_daily', shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    if mc.empty:
+        return pd.DataFrame()
+    mc['trade_date'] = pd.to_datetime(mc['trade_date'])
+    close = mc['trade_date'].map(px['true_close'])
+    return pd.DataFrame({
+        'ts_code':     ts_code,
+        'trade_date':  mc['trade_date'].values,
+        'total_share': (mc['marketcap'] / close).values,
+        'total_mv':    mc['marketcap'].values,
+        'ev':          mc['ev'].values,
+        'pe_ttm':      mc['pe'].values,
+        'pb':          mc['pb'].values,
+        'ps_ttm':      mc['ps'].values,
+        'ev_ebit':     mc['evebit'].values,
+        'ev_ebitda':   mc['evebitda'].values,
+    })
