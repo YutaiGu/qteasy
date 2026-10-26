@@ -2355,4 +2355,12 @@ SHARADAR_API_MAP = {
         ['sharadar_actions', 'none', 'none', '', '', 'Y', '60', 'us_stock_basic'],
     'sharadar_spinoffs':  # [已审 20261024] 与 us_ticker_change 同一个接口
         ['sharadar_spinoffs', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
+    'us_split':  # 自算(自保)：A 事件表，split 按 Sharadar 自己的复权价、股数改正；只读本地表
+        ['us_split', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
+    'us_dividend':  # 自算(自保)：B 事件表，金额乘回之后的拆股；只读本地表
+        ['us_dividend', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_actions'],
+    'us_spinoff':  # 自算(自保)：C 事件表，配发比例与每股价值合一行；只读本地表
+        ['us_spinoff', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_spinoffs,sharadar_actions'],
+    'us_stock_adj_factor':  # 自算(自保)：真实原始价 + ABC 三张事件表；事件日各一行
+        ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff'],
 }

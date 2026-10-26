@@ -323,6 +323,9 @@ TABLE_MASTERS = {
     'us_split':
         ['us_split', '美股拆股合股', 'events', 'E-US', 'd', '', '', ''],
 
+    'us_spinoff':
+        ['us_spinoff', '美股分拆上市', 'events', 'E-US', 'd', '', '', ''],
+
     'us_ticker_change':
         ['us_ticker_change', '美股代码变更', 'events', 'E-US', 'd', '', '', ''],
 
@@ -1041,8 +1044,8 @@ TABLE_SCHEMA = {
     'us_dividend':
         {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'ann_date', 'record_date', 'pay_date'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'date', 'date', 'date'],
-         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，交易币种：美股美元、港股港币）', '公告日', '股权登记日', '派息日'],
-         'prime_keys': [0, 1, 2]},
+         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，交易币种，同日多笔合计）', '公告日', '股权登记日', '派息日'],
+         'prime_keys': [0, 1]},
 
     'us_ticker_change':  # 代码变更(Sharadar actions tickerchangefrom/to 两行合一)：ts_code 是现在的代码(来源把历史都挪到它下面)，
         {'columns':    ['ts_code', 'change_date', 'old_code', 'new_code', 'name'],   # 来回改过的，new_code 是当时改成的代码
@@ -1080,8 +1083,14 @@ TABLE_SCHEMA = {
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
         {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator', 'split_type'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'varchar(20)'],
-         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', 'FMP 类型：stock-split / stock-dividend'],
+         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '来源类型：FMP stock-split / stock-dividend，Sharadar split / adrratiosplit'],
          'prime_keys': [0, 1]},
+
+    'us_spinoff':  # 分拆上市：股数不变，价格跌掉分出去的价值；同日可分出多家子公司
+        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double'],
+         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值(美元)'],
+         'prime_keys': [0, 1, 2]},
 
     'hk_dividend':  # 港股分红(理杏仁 hk/company/dividend)：每条公告一行(含"无股息"的公告)，列名对齐 A 股 dividend
         {'columns':    ['ts_code', 'ann_date', 'content', 'fs_end_date', 'div_proc', 'cash_div', 'currency', 'div_amount', 'h_div_amount',
