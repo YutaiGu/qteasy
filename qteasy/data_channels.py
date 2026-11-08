@@ -2214,8 +2214,8 @@ FMP_API_MAP = {
     'crypto_1min':  # [已审 20261020] 与 index_1min 同一个接口；接口给美东时间，函数换成 UTC；BTCUSD 2014 起(2016 前有缺日)
         ['crypto_1min', 'ts_code', 'list', 'BTCUSD', '', 'Y', '2'],
 
-    'crypto_daily':  # [已审 20261006] 与 us_stock_daily 同一个接口；BTCUSD 2009-10-05 起(2016 前成交量为 0，2013 前有缺日)
-        ['us_stock_daily', 'ts_code', 'table_index', 'crypto_basic', '', 'Y', ''],
+    'crypto_daily':  # [已审 20261006] 与 us_stock_daily 同一个接口；BTCUSD 2009-10-05 起(2016 前成交额为 0，2013 前有缺日)
+        ['crypto_daily', 'ts_code', 'table_index', 'crypto_basic', '', 'Y', ''],
 
     'fx_basic':  # [已审 20261012] forex-list：api 无任何参数，自保
         ['fx_basic', 'none', 'none', '', '', 'C', ''],

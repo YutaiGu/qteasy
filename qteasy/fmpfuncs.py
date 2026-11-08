@@ -443,8 +443,15 @@ def crypto_1min(ts_code: str = None,
         'high':       raw['high'],
         'low':        raw['low'],
         'close':      raw['close'],
-        'vol':        raw['volume'],
+        'amount':     raw['volume'],   # 美元额，不是币数
     })
+
+
+def crypto_daily(ts_code: str = None,
+                 start: str = None,
+                 end: str = None) -> pd.DataFrame:
+    """加密货币日线，与 us_stock_daily 同一个接口；volume 是美元额(实测 BTC 每天几百亿)，放成交额。"""
+    return us_stock_daily(ts_code, start, end).rename(columns={'vol': 'amount'})
 
 
 def _fmp_indicator(ts_code: str, start: str, end: str, daily_table: str) -> pd.DataFrame:

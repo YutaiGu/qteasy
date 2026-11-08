@@ -276,7 +276,7 @@ TABLE_MASTERS = {
         ['min_bars', '加密货币分钟K线行情', 'mins', 'CRYPTO', '1min', '', 'ts_code', '30'],
 
     'crypto_daily':
-        ['us_daily', '加密货币日线行情', 'data', 'CRYPTO', 'd', '', '', ''],
+        ['crypto_daily', '加密货币日线行情', 'data', 'CRYPTO', 'd', '', '', ''],
 
     'us_fund_daily':
         ['us_daily', '美股ETF日线行情(不复权)', 'data', 'FD-US', 'd', '', '', ''],
@@ -696,6 +696,12 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(10)', 'varchar(60)'],
          'remarks':    ['代码(FMP 写法，对 USD 报价，如 BTCUSD)', '名称'],
          'prime_keys': [0]},
+
+    'crypto_daily':  # 加密货币日线行情：us_daily 的列，FMP 的 volume 是美元额，放成交额
+        {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'amount'],
+         'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double'],
+         'remarks':    ['代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交额(美元)'],
+         'prime_keys': [0, 1]},
 
     'fx_daily':  # 外汇日线行情(FMP historical-price-eod/full)，列名同 us_daily
         {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol'],
@@ -1259,7 +1265,7 @@ TABLE_SCHEMA = {
          'dtypes':      ["varchar(14)", "date", "float", "float", "float", "float", "float", "float",
                          "float", "float", "float", "float"],
          'remarks':     ["TS指数代码", "交易日", "开盘点位", "收盘点位", "最高点位", "最低点位", "昨日收盘点", "涨跌点位",
-                         "涨跌幅", "振幅", "成交量 （大部分无此项数据）", "成交额 （大部分无此项数据）"],
+                         "涨跌幅", "振幅", "成交量(万股)", "成交额(万元)"],
          'prime_keys':  [0, 1]
          },
 
