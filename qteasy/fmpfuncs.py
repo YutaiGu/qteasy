@@ -408,6 +408,14 @@ def index_1min(ts_code: str = None,
                  vol=('vol', 'sum')))
 
 
+def crypto_basic(ts_code: str = None, **_) -> pd.DataFrame:  # C 行附带 start/end，用不上
+    """加密货币基本信息：不调接口，清单在 map 里，一次一只；代码是 FMP 的写法(对 USD 报价)。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    names = {'BTCUSD': 'Bitcoin', 'ETHUSD': 'Ethereum'}
+    return pd.DataFrame({'ts_code': [ts_code], 'name': [names.get(ts_code)]})
+
+
 def crypto_1min(ts_code: str = None,
                 start: str = None,
                 end: str = None) -> pd.DataFrame:
@@ -527,7 +535,9 @@ def us_stock_daily_adj(ts_code: str = None,
     })
 
 
-def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
+                        daily: str = 'us_stock_daily', split: str = 'us_split', dividend: str = 'us_dividend',
+                        indicator: str = 'us_stock_indicator') -> pd.DataFrame:
     """美股除权比率(与 hk_stock_adj_factor 同一张表的形式)：只有事件日有行，adj_ratio = 当天 ÷ 前一天的复权倍数，
     复权因子 = 比率从任一起点往后累乘。没有基准日，所以不必从上市第一天算起，更早的事件以后补上也不改已有的行。
 
@@ -538,17 +548,18 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
         股数不变   → 分拆、价格没被调，乘 r
         股数 × 1/r → 分拆、价格已被 FMP 往回除，不乘(不写行)
     没有股数可比的(2021-10 以前、次要类别)一律乘 r。非交易日的事件归到下一个交易日；前收取不到的分红不写，下次再来。
+    表名可换，ETF 用自己的三张表、indicator=None(没有分拆，不用分辨)。
     """
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE as ds
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
-    raw = ds.read_table_data('us_stock_daily', shares=ts_code, primary_key_in_index=False)
+    raw = ds.read_table_data(daily, shares=ts_code, primary_key_in_index=False)
     if raw.empty:
         return pd.DataFrame()
     close = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
-    shares = ds.read_table_data('us_stock_indicator', shares=ts_code, primary_key_in_index=False)
+    shares = ds.read_table_data(indicator, shares=ts_code, primary_key_in_index=False) if indicator else pd.DataFrame()
     shares = (shares.assign(trade_date=pd.to_datetime(shares['trade_date'])).set_index('trade_date')['total_share']
               .pipe(pd.to_numeric, errors='coerce').dropna().sort_index()) if not shares.empty \
               else pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
@@ -557,13 +568,13 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
         pos = close.index.searchsorted(pd.to_datetime(dates))
         return close.index[pos.clip(max=len(close) - 1)]
     ratio = {}
-    spl = ds.read_table_data('us_split', shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    spl = ds.read_table_data(split, shares=ts_code, start=start, end=end, primary_key_in_index=False)
     for t, r in zip(on_day(spl['ex_date']), spl['numerator'] / spl['denominator']) if not spl.empty else []:
         before, after = shares[shares.index < t], shares[shares.index >= t]
         if len(before) and len(after) and abs(after.iloc[0] / before.iloc[-1] * r - 1) < 0.02:
             continue  # 分拆且价格已被往回除
         ratio[t] = ratio.get(t, 1.0) * r
-    div = ds.read_table_data('us_dividend', shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    div = ds.read_table_data(dividend, shares=ts_code, start=start, end=end, primary_key_in_index=False)
     for t, d in (div.groupby(on_day(div['ex_date']))['cash_div_tax'].sum().items() if not div.empty else []):
         i = close.index.get_loc(t)
         if i == 0 or not close.iloc[i - 1] > d > 0:
@@ -574,6 +585,10 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     res = pd.DataFrame(sorted(ratio.items()), columns=['trade_date', 'adj_ratio'])
     res.insert(0, 'ts_code', ts_code)
     return res
+
+
+def us_fund_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    return us_stock_adj_factor(ts_code, start, end, 'us_fund_daily', 'us_fund_split', 'us_fund_dividend', None)
 
 
 def us_fund_basic(ts_code: str = None, **_) -> pd.DataFrame:  # C 行附带 start/end，用不上
@@ -1053,7 +1068,8 @@ def hk_earnings(**_) -> pd.DataFrame:
 
 def us_dividend(ts_code: str = None,
                 start: str = None,
-                end: str = None) -> pd.DataFrame:
+                end: str = None,
+                daily_table: str = 'us_stock_daily') -> pd.DataFrame:
     """单只美股的现金分红(FMP dividends)，返回除息日落在 [start, end] 内的记录。
 
     该接口只有 symbol、limit 两个参数(不认日期、不能翻页)，单次最多 1000 条：按最大值取该股全部历史，取回后再筛选；
@@ -1065,7 +1081,15 @@ def us_dividend(ts_code: str = None,
                  _fmp_get('dividends', symbol=ts_code, limit=1000))
     if len(data) >= 1000:
         raise RuntimeError(f'dividends {ts_code} returned {len(data)} rows = api max, may be incomplete')
-    return _us_dividend_frame(data, start, end)
+    return _us_dividend_frame(data, start, end, daily_table)
+
+
+def us_fund_dividend(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    return us_dividend(ts_code, start, end, 'us_fund_daily')
+
+
+def us_fund_dividend_calendar(start: str = None, end: str = None) -> pd.DataFrame:
+    return _fmp_calendar('dividends-calendar', 'us_fund_basic', lambda d, a, b: _us_dividend_frame(d, a, b, 'us_fund_daily'), start, end)
 
 
 def us_dividend_calendar(start: str = None,
@@ -1154,6 +1178,14 @@ def us_split(ts_code: str = None, start: str = None, end: str = None) -> pd.Data
 def us_split_calendar(start: str = None, end: str = None) -> pd.DataFrame:
     """全球股票的拆股(FMP splits-calendar)，[start, end] 左右闭，只留 us_stock_basic 里的代码。"""
     return _fmp_calendar('splits-calendar', 'us_stock_basic', _us_split_frame, start, end)
+
+
+def us_fund_split(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    return us_split(ts_code, start, end)
+
+
+def us_fund_split_calendar(start: str = None, end: str = None) -> pd.DataFrame:
+    return _fmp_calendar('splits-calendar', 'us_fund_basic', _us_split_frame, start, end)
 
 
 def hk_split(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:

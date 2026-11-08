@@ -1739,8 +1739,8 @@ TUSHARE_API_MAP = {
     'sw_index_daily':
         ['sw_daily', 'trade_date', 'trade_date', '20000101', '', '', ''],
 
-    'global_index_daily':
-        ['index_global', 'trade_date', 'trade_date', '19901211', '', '', ''],
+    'global_index_daily':  # [已审 20261102] start/end 两端包含(实测)
+        ['index_global', 'ts_code', 'list', 'N225,HKTECH,SPX,DJI', '', 'Y', ''],
 
     'fund_1min':
         ['mins1', 'ts_code', 'table_index', 'fund_basic', 'SH,SZ', 'y', '30'],
@@ -2182,7 +2182,10 @@ FMP_API_MAP = {
         ['us_stock_daily_adj', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
 
     'us_fund_basic':  # [已审 20261006] etf/info：只认 symbol，一次返回一只
-        ['us_fund_basic', 'ts_code', 'list', 'SPY,DIA,QQQ,IWM,VTI,VONE,GLD', '', 'C', ''],
+        ['us_fund_basic', 'ts_code', 'list', 'QQQ,IWM,TLT,GLD', '', 'C', ''],
+
+    'us_fund_daily':  # [已审 20261006] 与 us_stock_daily 同一个接口；原始价原样存，拆股不处理
+        ['us_stock_daily', 'ts_code', 'table_index', 'us_fund_basic', '', 'Y', ''],
 
     'us_fund_daily_adj':  # [已审 20261006] 与 us_stock_daily_adj 同一个接口
         ['us_stock_daily_adj', 'ts_code', 'table_index', 'us_fund_basic', '', 'Y', ''],
@@ -2205,8 +2208,14 @@ FMP_API_MAP = {
     'us_fund_1min':  # [已审 20261020] 与 index_1min 同一个接口；美东时间，bar 为开始时刻；QQQ 2011 起、GLD 2005 起
         ['index_1min', 'ts_code', 'list', 'QQQ,GLD', '', 'Y', '2'],
 
+    'crypto_basic':  # 不调接口，函数只填名称
+        ['crypto_basic', 'ts_code', 'list', 'BTCUSD,ETHUSD', '', 'C', ''],
+
     'crypto_1min':  # [已审 20261020] 与 index_1min 同一个接口；接口给美东时间，函数换成 UTC；BTCUSD 2014 起(2016 前有缺日)
         ['crypto_1min', 'ts_code', 'list', 'BTCUSD', '', 'Y', '2'],
+
+    'crypto_daily':  # [已审 20261006] 与 us_stock_daily 同一个接口；BTCUSD 2009-10-05 起(2016 前成交量为 0，2013 前有缺日)
+        ['us_stock_daily', 'ts_code', 'table_index', 'crypto_basic', '', 'Y', ''],
 
     'fx_basic':  # [已审 20261012] forex-list：api 无任何参数，自保
         ['fx_basic', 'none', 'none', '', '', 'C', ''],
@@ -2266,6 +2275,17 @@ FMP_API_MAP = {
 
     'us_stock_adj_factor':  # 自算：只按本地表，不调 FMP；[start, end] 内的事件日各一行，用 indicator 的股数分辨分拆是否已被 FMP 调过
         ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_dividend,us_split,us_stock_indicator'],
+
+    'us_fund_dividend':  # [已审 20261005] 与 us_dividend 同一组接口
+        [['us_fund_dividend_calendar', 'none', 'none', '', '', 'Y', '6', 'us_fund_basic,us_fund_daily'],
+         ['us_fund_dividend', 'ts_code', 'table_index', 'us_fund_basic', '', 'C', '', 'us_fund_daily']],
+
+    'us_fund_split':  # [已审 20261018] 与 us_split 同一组接口
+        [['us_fund_split_calendar', 'none', 'none', '', '', 'Y', '89', 'us_fund_basic'],
+         ['us_fund_split', 'ts_code', 'table_index', 'us_fund_basic', '', 'C', '']],
+
+    'us_fund_adj_factor':  # 与 us_stock_adj_factor 同一个函数，ETF 没有分拆，不用股数分辨
+        ['us_fund_adj_factor', 'ts_code', 'table_index', 'us_fund_basic', '', 'C', '', 'us_fund_daily,us_fund_dividend,us_fund_split'],
 
     'us_cashflow':  # [已审 20261012]
         # latest-financial-statements：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司

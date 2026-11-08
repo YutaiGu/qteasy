@@ -3219,13 +3219,14 @@ def index_global(ts_code: str = None,
         change	        float	Y	    涨跌点位
         pct_chg	        float	Y	    涨跌幅
         swing	        float	Y	    振幅
-        vol	            float	Y	    成交量 （大部分无此项数据）
+        vol	            float	Y	    成交量 （大部分无此项数据）单位万股(实测，与 FMP 同数)
         amount	        float	N	    成交额 （大部分无此项数据）
     """
+    fields = 'ts_code,trade_date,open,close,high,low,pre_close,change,pct_chg,swing,vol,amount'   # amount 不请求就不返回
     pro = ts.pro_api()
     res = guard('index_global', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
                 lambda ts_code, trade_date, start, end:
-                pro.index_global(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
+                pro.index_global(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end, fields=fields))
     logger_core.info(f'Downloaded {len(res)} rows from tushare: index_global with ts_code={ts_code}, '
                      f'trade_date={trade_date}, start_date={start}, end_date={end}')
     return res

@@ -269,8 +269,17 @@ TABLE_MASTERS = {
     'fx_daily':
         ['fx_daily', '外汇日线行情', 'data', 'FX', 'd', '', '', ''],
 
+    'crypto_basic':
+        ['crypto_basic', '加密货币基本信息', 'basics', 'CRYPTO', 'none', '', '', ''],
+
     'crypto_1min':
         ['min_bars', '加密货币分钟K线行情', 'mins', 'CRYPTO', '1min', '', 'ts_code', '30'],
+
+    'crypto_daily':
+        ['us_daily', '加密货币日线行情', 'data', 'CRYPTO', 'd', '', '', ''],
+
+    'us_fund_daily':
+        ['us_daily', '美股ETF日线行情(不复权)', 'data', 'FD-US', 'd', '', '', ''],
 
     'us_fund_daily_adj':
         ['us_daily_adj', '美股ETF日线行情(前复权)', 'data', 'FD-US', 'd', '', '', ''],
@@ -331,6 +340,15 @@ TABLE_MASTERS = {
 
     'hk_stock_adj_factor':
         ['adj_ratios', '港股除权比率', 'adj', 'E-HK', 'd', '', '', ''],
+
+    'us_fund_dividend':
+        ['us_dividend', '美股ETF现金分红', 'events', 'FD-US', 'd', '', '', ''],
+
+    'us_fund_split':
+        ['us_split', '美股ETF拆股合股', 'events', 'FD-US', 'd', '', '', ''],
+
+    'us_fund_adj_factor':
+        ['adj_ratios', '美股ETF除权比率', 'adj', 'FD-US', 'd', '', '', ''],
 
     'us_earnings':
         ['us_earnings', '美股财报日历', 'events', 'E-US', 'd', '', '', ''],
@@ -671,6 +689,12 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'from_currency', 'to_currency', 'from_name', 'to_name'],
          'dtypes':     ['varchar(10)', 'varchar(3)', 'varchar(3)', 'varchar(60)', 'varchar(60)'],
          'remarks':    ['货币对代码(如 EURUSD)', '基础货币', '报价货币', '基础货币名称', '报价货币名称'],
+         'prime_keys': [0]},
+
+    'crypto_basic':  # 加密货币基本信息，不调接口，清单在 map 里
+        {'columns':    ['ts_code', 'name'],
+         'dtypes':     ['varchar(10)', 'varchar(60)'],
+         'remarks':    ['代码(FMP 写法，对 USD 报价，如 BTCUSD)', '名称'],
          'prime_keys': [0]},
 
     'fx_daily':  # 外汇日线行情(FMP historical-price-eod/full)，列名同 us_daily
