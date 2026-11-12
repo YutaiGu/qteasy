@@ -17,7 +17,7 @@ import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
 from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime
-from qteasy.api_guard import guard
+from qteasy.api_guard import guard, cached_request
 
 ERRORS_TO_CHECK_ON_RETRY = Exception
 
@@ -64,6 +64,7 @@ class LxrServerError(RuntimeError):
     """理杏仁服务器自己出错(HTTP 5xx，如营收构成接口对个别股票报 TypeError)：是数据源对这只股票的问题，不是请求错误。"""
 
 
+@cached_request('lixinger')
 def _lxr_post(path: str, **body) -> list:
     """向理杏仁 API 发起单次 POST 请求，返回 data list。调用方一律经 guard 调用。
     理杏仁按请求次数计额度，一次请求可带多个代码。报错不带 token。

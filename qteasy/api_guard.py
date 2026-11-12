@@ -8,6 +8,9 @@
 #   主动节流(#3)也在这里按真实请求计数；不经 guard 的数据源在请求出口调用 count_request()。
 # ======================================
 
+import copy
+import functools
+import json
 import threading
 import time
 
@@ -38,6 +41,42 @@ def count_request():
         _throttle['count'] += 1
         if _throttle['count'] > size and _throttle['count'] % size == 1:
             time.sleep(interval)
+
+
+_cache = {'on': False, 'data': {}}
+_cache_lock = threading.Lock()
+
+
+def set_cache(on: bool):
+    """下载脚本逐张表开关请求缓存：开着时请求结果按(数据源, 接口, 参数)存进内存，同样的请求直接取；
+    关着时不查也不存，已存的保留(中间夹着别的表不丢)。几张表要同一份数据时(美股 ABC 的 actions)打开。"""
+    _cache['on'] = bool(on)
+
+
+def clear_cache():
+    """整次下载结束时清空"""
+    with _cache_lock:
+        _cache['data'].clear()
+
+
+def cached_request(source: str):
+    """装饰各数据源唯一的请求出口 f(endpoint, **params)；返回副本，调用方就地修改不影响缓存"""
+    def wrap(f):
+        @functools.wraps(f)
+        def g(endpoint, **params):
+            if not _cache['on']:
+                return f(endpoint, **params)
+            key = (source, endpoint, json.dumps(params, sort_keys=True, default=str))
+            with _cache_lock:
+                hit = key in _cache['data']
+                res = _cache['data'].get(key)
+            if not hit:
+                res = f(endpoint, **params)
+                with _cache_lock:
+                    _cache['data'][key] = res
+            return copy.deepcopy(res)
+        return g
+    return wrap
 
 
 class _ApiGuard:

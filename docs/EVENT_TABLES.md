@@ -2,8 +2,8 @@
 
 全局约定：
 - 原始价、股本、市值是"当天的实际值"，任何事件都不改历史；复权因子只由 A、B、C 三类事件得出。
-- 每家服务商只用它自己的数据推它的规则，不同来源不混。裁判一律用 CRSP。
-- 落库只用 Sharadar（第 6 节）。FMP 一节只作记录，FMP 原样表不再下载。
+- 每家服务商只用它自己的数据推它的规则，不同来源不混。第 3、4 节的打分用 CRSP，落库不用。
+- 落库只用 Sharadar（第 5 节）。FMP 一节只作记录，FMP 原样表不再下载。
 
 ## 1. 四类事件
 
@@ -91,11 +91,9 @@
 ### 4.2 转换规则（Sharadar → 真实事件表）
 
 ```
-split（含 adrratiosplit）→ A；dividend 乘回之后的拆股 → B；spinoffdividend 乘回之后的拆股(同日的也乘) → C   # C 改对 4，改坏 0
-同日多行 A（换 ADR 比例 + 母股拆股）先相乘再核对；复权价的比例先扣掉同日分红
-A 行比例与复权价不一致、且股数也按复权价的比例变了 → 用复权价的比例                   # 改对 10，改坏 0
-表里有、价格和复权价都无反应的 A 行（上市前拆股、ADR 比例）→ 删                      # 20 行，CRSP 只有 2
-比例与复权价不一致、股数既不按比例也不按复权价变 → 删（MAAS 2025-06-23 的 1/90）
+split → A（adrratiosplit 不写）；dividend 乘回之后的拆股 → B；spinoffdividend 乘回之后的拆股(同日的也乘) → C   # C 改对 4，改坏 0
+ABC 全部照表，不按复权价改：A 只读 split 行与原先按复权价核对的结果 93/93 相同；B 按复权价改的 3 次里 2 次改错
+（AQN 2025-12-31、HIMX 2025-06-30 复权价把分红扣了两次）
 复权价反推出的、表里没有的事件 → 不补                                              # 737 次，CRSP 有 6，比例对的 2
 ```
 
@@ -135,40 +133,32 @@ A 行比例与复权价不一致、且股数也按复权价的比例变了 → �
 | D（≤1%） | 77.7% | 92.2% |
 | 覆盖 | 全部，2010 起 | 普通股和 ADR 全有，优先股、权证、票据没有；2021-10 起 |
 
-## 5. 真实原始价、股本、市值（转换函数，`sharadarfuncs._true_close`）
+## 5. 落库：只用 Sharadar，存进去的值不再变，ABC 照表
+
+- Sharadar 的事件表、复权价、市值按同一套逻辑算，正常处理即可：分红金额、分拆比例和价值、开高低量都按之后的拆股调整过，
+  下载时乘回当时的值直接写最终表，不存原样表。只乘 split：ADR 比例变化（adrratiosplit）那天 ADS 价不变，Sharadar 不调整
+  （AZN 2026-02 拆股 0.5 同日 ADR 比例 2，两个都乘就抵消了拆股）。ADR 的价格、股本、每股金额都按 ADS。它的复权比率 = 拆股比例 × (1 + 当天现金 ÷ 当天原始收盘)。
+- ABC 照表写入，不拿复权价核对：复权价自己有坏价、重复扣分红，当裁判错的比对的多（4.2）。
 
 ```
-原样表：sharadar_stocks(closeunadj, closeadj, 拆股调整的开高低收量)、sharadar_daily(marketcap)、sharadar_actions(split)
-股数 = marketcap ÷ closeunadj
-对每条 split 行 r：事件当天 股数按 r 变 → 价格真实；股数没变 → 被吸收，事件之前整段 closeunadj × r（5 年内 0 次，规则留作保险）
-       没有 marketcap 的次要类别(GOOG、BBDO)：改看价格当天有没有按 1/r 跳
-真实收盘 = closeunadj × 之后所有被吸收事件 r 的连乘；开高低 = 拆股调整价 × 真实收盘 ÷ 拆股调整收盘
-us_stock_daily     ← 真实开高低收、成交量
-us_stock_indicator ← total_mv = marketcap，total_share = marketcap ÷ 真实收盘，估值倍数照抄
+us_stock_daily      收盘 = closeunadj；开高低、成交量换回当天的值
+us_stock_indicator  市值；每日股本 = 市值 ÷ 收盘
+D us_equity_change  股本每变一次一行：10-Q/10-K 申报日 = sharesbas × sharefactor（乘回拆股）；拆股日 = 上一行 × 比例
+                    财报取季度 ARQ + 年度 ARY：只交 20-F 的外国公司只有 ARY（本地 78 只，75 只逐日与市值一致）
+                    增发、回购只在申报日体现，没有更细的；174 只抽样逐日与 市值 ÷ 收盘 一致（20 万个股票日里 88 个差 >0.5%）
+                    按申报日下载（from/to）；区间里第一份财报前有拆股，往前补一份财报当基数
+                    全量逐股；日更（≤30 天）全市场拉新财报，另按 lastupdated 找出老财报被改、或区间内拆股的股票，逐股重算
+A us_split          split
+B us_dividend       dividend，同日多笔合计
+C us_spinoff        spinoff/spinoffdividend
+us_stock_adj_factor 原始价 + ABC
 ```
 
-日更写入当天的 closeunadj，当天即真实价，写入后不改；Sharadar 以后再往回除，不影响已存的行。
+Sharadar 事后更正：改金额、新增的，重下时按主键 update 覆盖，复权因子重算只变那一天；删掉的不处理（update 不删行，
+10-24 → 11-09 的 17120 个事件里删了 4 个、改日期 1 个）。
 
-本机 42 只核对（2021-10-25 → 2025-12-31）：MMM、GE 分拆当天真实跳空保留；NVDA 拆股当天股本 ×10；
-股本对 CRSP（33 家单一类别）误差 ≤1% 的股票日 95.4%，≤2% 98.0%。
+全市场核对（2021-10-25 → 2026-11-06，1021 只有事件的股票）：ABC 推出的复权因子与 `closeadj` 逐日偏差 ≤0.05% 的 1011 只，
+其余是复权价坏价、低价股舍入和 TCOM 2025-03-17（复权价有反应、表里没有，不补）。C 53 次全部一致。
 
-认不出来的：事件被吸收、`actions` 里又没有这一行（FMP 和 CRSP 记了 ITUB 2025-12-29 的 3% 送股，Sharadar 没有）。
-这种只靠 Sharadar 自己发现不了，要和另一家对。
-
-## 6. 落库：全部用 Sharadar
-
-两家准确率差不多（B 本土 FMP 98.2%、Sharadar 97.6%），但 FMP 的表和复权价经常不一致、外国公司分红没有币种，要反推、要定"信谁"的规则，
-历史还会被它悄悄改写；Sharadar 的表和三条结果严格一致，原始价、股本、市值也已经用它。两家拼接就是两套口径，所以 ABCD 全部用 Sharadar。
-
-```
-原样表(打 API)：sharadar_stocks、sharadar_daily、sharadar_actions、sharadar_spinoffs
-转换(只读本地)：us_stock_daily      真实原始价            第 5 节
-               us_stock_indicator  市值、股本            第 5 节
-               us_split            A：split 按 4.2 改正
-               us_dividend         B：金额乘回之后的拆股，主键 (代码, 除息日)
-               us_spinoff          C：配发比例 + 每股价值，都按拆股前每股
-               us_stock_adj_factor 事件日比率 = 拆股 r × 前收 ÷ (前收 − 当天分红与分拆价值合计)
-```
-
-代价：Sharadar 自己发现不了的错照单全收——本土少量凭空多出的分红（TGT、MA），加拿大公司分红是加元，个别 ADR 每股和每 ADS 混用（AZN、CIG）。
-2021-10 以前要买 Sharadar 全历史才有。
+Sharadar 表自己错的照单全收：加拿大公司分红按加元记（TD），凭空多出的分红（TGT、MA），
+LBTYB 2024-11-13 分拆价值 98.4。2021-10 以前要买 Sharadar 全历史才有。

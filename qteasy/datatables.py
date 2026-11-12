@@ -329,17 +329,8 @@ TABLE_MASTERS = {
     'us_ticker_change':
         ['us_ticker_change', '美股代码变更', 'events', 'E-US', 'd', '', '', ''],
 
-    'sharadar_stocks':
-        ['sharadar_stocks', 'Sharadar 美股日线(原样)', 'data', 'E-US', 'd', '', '', ''],
-
-    'sharadar_daily':
-        ['sharadar_daily', 'Sharadar 美股每日市值估值(原样)', 'data', 'E-US', 'd', '', '', ''],
-
-    'sharadar_actions':
-        ['sharadar_actions', 'Sharadar 拆股分红(原样)', 'events', 'E-US', 'd', '', '', ''],
-
-    'sharadar_spinoffs':
-        ['sharadar_spinoffs', 'Sharadar 分拆(原样)', 'events', 'E-US', 'd', '', '', ''],
+    'us_equity_change':
+        ['us_equity_change', '美股股本变动', 'events', 'E-US', 'd', '', '', ''],
 
     'hk_split':
         ['us_split', '港股拆股合股', 'events', 'E-HK', 'd', '', '', ''],
@@ -1044,7 +1035,7 @@ TABLE_SCHEMA = {
     'us_dividend':
         {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'ann_date', 'record_date', 'pay_date'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'date', 'date', 'date'],
-         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，交易币种，同日多笔合计）', '公告日', '股权登记日', '派息日'],
+         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，美元，同日多笔合计）', '公告日', '股权登记日', '派息日'],
          'prime_keys': [0, 1]},
 
     'us_ticker_change':  # 代码变更(Sharadar actions tickerchangefrom/to 两行合一)：ts_code 是现在的代码(来源把历史都挪到它下面)，
@@ -1053,37 +1044,16 @@ TABLE_SCHEMA = {
          'remarks':    ['现在的代码', '生效日', '旧代码', '新代码(当时)', '公司名'],
          'prime_keys': [0, 1]},
 
-    # Sharadar 原样表：只改键名(ts_code 用本库代码、trade_date)，其余列名和值照 Sharadar；去掉 lastupdated、name、contraname。
-    # 真实原始价、股本、市值由转换函数从这几张表推出，写进 us_stock_daily / us_stock_indicator，规则改了只重跑转换
-    'sharadar_stocks':  # stocks：open/high/low/close/volume 按拆股调整，closeunadj 不按拆股调(实测 5 年内拆股、送股都是真实跳空)，closeadj 全复权
-        {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'volume', 'closeadj', 'closeunadj'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'double', 'double', 'double', 'double', 'double'],
-         'remarks':    ['股票代码', '交易日期', '开盘(拆股调整)', '最高(拆股调整)', '最低(拆股调整)', '收盘(拆股调整)', '成交量(拆股调整)',
-                        '收盘(拆股+分红+分拆复权)', '收盘(不按拆股调整)'],
+    'us_equity_change':  # 美股股本变动(Sharadar fundamentals ARQ + us_split)：总股本每变一次一行；每日股本 = 不晚于当天的最新一行
+        {'columns':    ['ts_code', 'change_date', 'change_reason', 'total_share'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double'],
+         'remarks':    ['股票代码', '变动日期(财报申报日或拆股日)', '变动原因(财报/拆股/财报+拆股)', '总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)'],
          'prime_keys': [0, 1]},
-
-    'sharadar_daily':  # daily：市值多类股合计、ADR 按 ADS、分拆不往回除；金额已换成美元(接口是百万美元)
-        {'columns':    ['ts_code', 'trade_date', 'marketcap', 'ev', 'pe', 'pb', 'ps', 'evebit', 'evebitda'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'float', 'float', 'float', 'float', 'float'],
-         'remarks':    ['股票代码', '交易日期', '总市值(美元)', '企业价值(美元)', 'PE(TTM)', 'PB', 'PS(TTM)', 'EV/EBIT', 'EV/EBITDA'],
-         'prime_keys': [0, 1]},
-
-    'sharadar_actions':  # actions 里 split / adrratiosplit / dividend 三类：value 是拆股比例(拆后÷拆前)或每股分红(按之后拆股调整过)
-        {'columns':    ['ts_code', 'trade_date', 'action', 'value'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double'],
-         'remarks':    ['股票代码', '除权除息日', 'split / adrratiosplit / dividend', '比例或每股金额'],
-         'prime_keys': [0, 1, 2]},
-
-    'sharadar_spinoffs':  # actions 里 spinoff(每股配发子公司股数) / spinoffdividend(每股价值) / spunofffrom(子公司侧)：同日可分拆多个子公司，主键含对方代码
-        {'columns':    ['ts_code', 'trade_date', 'action', 'contraticker', 'value'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'varchar(20)', 'double'],
-         'remarks':    ['股票代码', '除权日', 'spinoff / spinoffdividend / spunofffrom', '对方代码(Sharadar 写法)', '配发比例或每股价值'],
-         'prime_keys': [0, 1, 2, 3]},
 
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
         {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator', 'split_type'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'varchar(20)'],
-         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '来源类型：FMP stock-split / stock-dividend，Sharadar split / adrratiosplit'],
+         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '来源类型：FMP stock-split / stock-dividend，Sharadar split'],
          'prime_keys': [0, 1]},
 
     'us_spinoff':  # 分拆上市：股数不变，价格跌掉分出去的价值；同日可分出多家子公司

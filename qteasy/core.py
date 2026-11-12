@@ -647,7 +647,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                        symbols=None, start_date=None, end_date=None, list_arg_filter=None, reversed_par_seq=False,
                        parallel=True, process_count=None, chunk_size=100, download_batch_size=0,
                        download_batch_interval=0, merge_type='update', log=False,
-                       raise_on_error=True) -> None:
+                       raise_on_error=True, cache=False) -> None:
     """ 从网络数据提供商的API通道批量下载数据，清洗后填充数据到本地数据源中
 
     Parameters
@@ -720,6 +720,9 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
         是否记录数据下载日志
     raise_on_error: Bool, Default True
         下载失败时是否向调用方重新抛出异常。设为False时失败的表只在进度条显示failed，调用方无法察觉。
+    cache: Bool, Default False
+        这次下载的请求是否走内存缓存(api_guard.set_cache)：几张表要同一份数据时都打开，第一张真发请求，后面的直接取；
+        关着的表不查也不存。缓存不会自己清，整次下载结束时调用 api_guard.clear_cache()。
 
     Returns
     -------
@@ -735,6 +738,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
     # 每次下载任务开始时重置各 API 的截断验证状态(M、M_is_limit)：limit 可能变小，旧值不能沿用
     from qteasy import api_guard
     api_guard.reset()
+    api_guard.set_cache(cache)
 
     # 0, 输入数据检查
 

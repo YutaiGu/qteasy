@@ -20,7 +20,7 @@ import pandas as pd
 from qteasy._arg_validators import QT_CONFIG
 from qteasy.__init__ import logger_core
 from qteasy.utilfuncs import regulate_date_format, to_timezone_datetime
-from qteasy.api_guard import guard
+from qteasy.api_guard import guard, cached_request
 
 _FMP_BASE = 'https://financialmodelingprep.com/stable'
 
@@ -59,6 +59,7 @@ class APIError(RuntimeError):
         self.kind, self.status = kind, status
 
 
+@cached_request('fmp')
 def _fmp_get(endpoint: str, **params) -> list:
     """向 FMP stable API 发起单次 GET 请求，返回 JSON list。调用方一律经 guard 调用。
 

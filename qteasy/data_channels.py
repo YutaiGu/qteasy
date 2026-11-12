@@ -2342,25 +2342,20 @@ LIXINGREN_API_MAP = {
 SHARADAR_API_MAP = {
     'us_ticker_change':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；按年分段是任务粒度
         ['us_ticker_change', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
-    'us_stock_daily':  # 自算(自保)：真实原始价，只读本地 Sharadar 原样表，不调 API；完整性由第 8 列三张表保证
-        ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
-    'us_stock_indicator':  # 自算(自保)：市值估值照 sharadar_daily，股本 = 市值 ÷ 真实原始价；只读本地表
-        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
-    'sharadar_stocks':  # [已审 20261025] stocks：from/to 两端包含(实测)；不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按日期倒序
-        # 不复权(closeunadj)和全复权(closeadj)只有收盘价，开高低量是拆股调整的(文档 FAQ)，真实开高低由转换函数按比例换算
-        ['sharadar_stocks', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
-    'sharadar_daily':  # [已审 20261024] daily：from/to 两端包含(实测)；默认 10000 行
-        ['sharadar_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
-    'sharadar_actions':  # [已审 20261024] 与 us_ticker_change 同一个接口
-        ['sharadar_actions', 'none', 'none', '', '', 'Y', '60', 'us_stock_basic'],
-    'sharadar_spinoffs':  # [已审 20261024] 与 us_ticker_change 同一个接口
-        ['sharadar_spinoffs', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
-    'us_split':  # 自算(自保)：A 事件表，split 按 Sharadar 自己的复权价、股数改正；只读本地表
-        ['us_split', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_stocks,sharadar_daily,sharadar_actions'],
-    'us_dividend':  # 自算(自保)：B 事件表，金额乘回之后的拆股；只读本地表
-        ['us_dividend', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_actions'],
-    'us_spinoff':  # 自算(自保)：C 事件表，配发比例与每股价值合一行；只读本地表
-        ['us_spinoff', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'sharadar_spinoffs,sharadar_actions'],
+    'us_stock_daily':  # [已审 20261025] stocks：from/to 两端包含(实测)；不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按日期倒序
+        ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
+    'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
+        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
+    'us_split':  # [已审 20261025] 与 us_ticker_change 同一个接口
+        ['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
+    'us_dividend':  # [已审 20261025] 与 us_ticker_change 同一个接口
+        ['us_dividend', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
+    'us_spinoff':  # [已审 20261025] 与 us_ticker_change 同一个接口
+        ['us_spinoff', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
+    'us_equity_change':  # [已审 20261112] fundamentals：from/to 按申报日(date)过滤(文档)、两端包含(实测)；lastupdated.gte(文档)/lte(实测)按最后修改日；
+        # 不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按申报日倒序
+        [['us_equity_change_latest', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_split'],
+         ['us_equity_change', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_basic,us_split']],
     'us_stock_adj_factor':  # 自算(自保)：真实原始价 + ABC 三张事件表；事件日各一行
         ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff'],
 }
