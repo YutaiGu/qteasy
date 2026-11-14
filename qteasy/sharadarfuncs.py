@@ -13,7 +13,6 @@ import io
 import os
 import time
 import warnings
-from fractions import Fraction
 
 import requests
 import numpy as np
@@ -205,8 +204,9 @@ def _shr_by_ticker(table: str, ts_code: str, start: str, end: str, fields: dict)
 def us_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """美股日线(Sharadar stocks)，[start, end] 左右闭。
     原始价(closeunadj)、全复权(closeadj)只给收盘；closeunadj 是当天的真实收盘(文档：不按拆股、分红、分拆调整)；
-    开高低收量按之后的拆股调整过(文档 FAQ)，以后再拆股还会变，
-    按 closeunadj ÷ close(之后拆股的累计比例)换回当天的值：价格乘、成交量除，写入后不改。
+    开高低收量按之后的拆股调整过(文档 FAQ)，以后再拆股还会变，乘本地 us_split 之后的拆股换回当天的值：价格乘、成交量除，写入后不改。
+    不用 closeunadj ÷ close：两者只给 3 位小数，低价股的比值偏离拆股比例可达 0.56%(RGC)；5 年 166 万行的比值都在舍入内等于表里的拆股连乘。
+    调整后只剩几毛钱的(大比例合股的 RGC、MAAS、BVC)乘回后误差可达 0.02，最高价取开高收的最大、最低价取开低收的最小。
     套餐只有滚动 5 年；没有这个代码、次要类别时接口返回空表。"""
     if ts_code is None:
         return pd.DataFrame()
@@ -214,10 +214,11 @@ def us_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> p
                          {c: 'num' for c in ('open', 'high', 'low', 'close', 'volume', 'closeunadj')})
     if raw.empty:
         return raw
-    r = raw['closeunadj'] / raw['close']
-    return pd.DataFrame({'ts_code': ts_code, 'trade_date': raw['trade_date'],
-                         'open': raw['open'] * r, 'high': raw['high'] * r, 'low': raw['low'] * r,
-                         'close': raw['closeunadj'], 'vol': raw['volume'] / r})
+    r = _later_splits(raw.rename(columns={'trade_date': 'date'}), _local_splits(ts_code))
+    o, h, l, c = raw['open'] * r, raw['high'] * r, raw['low'] * r, raw['closeunadj']
+    return pd.DataFrame({'ts_code': ts_code, 'trade_date': raw['trade_date'], 'open': o,
+                         'high': np.maximum.reduce([o, h, c]), 'low': np.minimum.reduce([o, l, c]),   # 乘回后舍入误差可越过真实收盘(RGC)
+                         'close': c, 'vol': raw['volume'] / r})
 
 
 def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
@@ -301,7 +302,8 @@ def _later_splits(rows: pd.DataFrame, spl: pd.DataFrame) -> np.ndarray:
 def us_split(start: str = None, end: str = None) -> pd.DataFrame:
     """A 事件表：Sharadar split，日期在 [start, end] 内，照表写入，同日多行相乘；上市前的拆股也照存。
     adrratiosplit 不写：ADR 换比例那天 ADS 价不变(HMC 2023-10、SMFG 2024-10)；ADS 跟着拆的另有一行 split(EDU 2022-04、VEON 2023-03)，
-    两行都乘就抵消了拆股。不按复权价改：复权价自己会错(见 us_dividend)。"""
+    两行都乘就抵消了拆股。不按复权价核对：只读 split 行与核对后的结果相同(4 年 93/93)。
+    比例照存在 numerator、denominator 为 1：公式定的比例本身就是小数(TRI 2023-06 合股 0.963957、SCCO 2024-05 送股 1.0104)。"""
     spl = _shr_actions(('split',), start, end)
     dirty = spl['value'] <= 0
     if dirty.any():   # 比例不为正是数据源自己的脏数据：丢弃并警告
@@ -310,23 +312,20 @@ def us_split(start: str = None, end: str = None) -> pd.DataFrame:
     if spl.empty:
         return pd.DataFrame()
     res = spl.groupby(['ts_code', 'date'], as_index=False)['value'].prod()
-    near = lambda r, f: abs(np.log(float(f) / r)) < 0.003
-    frac = [Fraction(r).limit_denominator(100) if near(r, Fraction(r).limit_denominator(100))   # 表里的比例是舍入后的小数(1/60 记 0.0166667)
-            else Fraction(r).limit_denominator(10000) for r in res['value']]
-    return pd.DataFrame({'ts_code': res['ts_code'], 'ex_date': res['date'],
-                         'numerator': [float(f.numerator) for f in frac], 'denominator': [float(f.denominator) for f in frac],
+    return pd.DataFrame({'ts_code': res['ts_code'], 'ex_date': res['date'], 'numerator': res['value'], 'denominator': 1.0,
                          'split_type': 'split'})
 
 
 def us_dividend(start: str = None, end: str = None) -> pd.DataFrame:
     """B 事件表：Sharadar dividend，除息日在 [start, end] 内，金额乘回之后的拆股得到当时的每股分红，同日多笔合计，照表写入。
-    不按复权价改：4 年里表和复权价不一致 3 次，2 次是复权价把分红扣了两次(AQN 2025-12-31、HIMX 2025-06-30，CRSP 同表)。
+    不按复权价改：同一时刻的复权价按表算，两者一致，复权价发现不了表错。Sharadar 事后会改表(AQN 2025-12-31 由 0.13 改为 0.065)，以下载时为准。
     ADR 是每份 ADS 的金额，与 ADS 价格同口径。单位按文档是美元，个别加拿大公司实为加元，复权价也用的同一个数，只靠 Sharadar 分辨不出，照存。
+    之后的拆股读本地 us_split(依赖它先下到今天)，不再从 actions 拉到今天。
     公告、登记、派息日 Sharadar 没有，留空。"""
     dv = _shr_actions(('dividend',), start, end)
     if dv.empty:
         return pd.DataFrame()
-    dv = dv.assign(value=dv['value'] * _later_splits(dv, _shr_actions(('split',), start)))
+    dv = dv.assign(value=dv['value'] * _later_splits(dv, _local_splits()))
     dv = dv.groupby(['ts_code', 'date'], as_index=False)['value'].sum()
     return pd.DataFrame({'ts_code': dv['ts_code'], 'ex_date': dv['date'], 'cash_div_tax': dv['value'],
                          'ann_date': pd.NaT, 'record_date': pd.NaT, 'pay_date': pd.NaT})
@@ -334,7 +333,7 @@ def us_dividend(start: str = None, end: str = None) -> pd.DataFrame:
 
 def us_spinoff(start: str = None, end: str = None) -> pd.DataFrame:
     """C 事件表：Sharadar spinoff(每股配发子公司股数)和 spinoffdividend(每股价值)按(除权日, 子公司)合一行，除权日在 [start, end] 内。
-    两者都乘回之后的拆股；同日的拆股不乘，价值按拆股后的股算，与复权价一致(HON 2026-06-29 合股 1:2 同时配 HONA，价值 221)。
+    两者都乘回之后的拆股(读本地 us_split)；同日的拆股不乘，价值按拆股后的股算，与复权价一致(HON 2026-06-29 合股 1:2 同时配 HONA，价值 221)。
     5 年 53 次与复权价全部一致；ALKS、UHAL 各一行没有价值，复权价也没反应，照存。"""
     sp = _shr_actions(('spinoff', 'spinoffdividend'), start, end)
     if sp['contraticker'].isna().any():   # 不知道分出的是哪家：数据源的脏数据，丢弃并警告
@@ -343,7 +342,7 @@ def us_spinoff(start: str = None, end: str = None) -> pd.DataFrame:
         sp = sp.dropna(subset=['contraticker'])
     if sp.empty:
         return pd.DataFrame()
-    sp = sp.assign(value=sp['value'] * _later_splits(sp, _shr_actions(('split',), start)))
+    sp = sp.assign(value=sp['value'] * _later_splits(sp, _local_splits()))
     p = sp.pivot_table(index=['ts_code', 'date', 'contraticker'], columns='action', values='value', aggfunc='first') \
         .reindex(columns=['spinoff', 'spinoffdividend']).reset_index()
     return pd.DataFrame({'ts_code': p['ts_code'], 'ex_date': p['date'],
