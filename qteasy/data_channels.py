@@ -1210,7 +1210,10 @@ def _parse_table_index_args(arg_range: str, symbols: str, allowed_code_suffix: s
 
     from qteasy import QT_DATA_SOURCE
 
-    all_args = QT_DATA_SOURCE.read_table_data(arg_range).index.to_list()   # 第 4 列的基础表，非空由 refill 的依赖检查保证
+    basic = QT_DATA_SOURCE.read_table_data(arg_range)   # 第 4 列的基础表，非空由 refill 的依赖检查保证
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
+        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    all_args = basic.index.to_list()
 
     if symbols is not None:  # assert symbols is a str, 进行第一次筛选
         # 冒号分隔的字符串，表示股票代码的上下限
@@ -2340,17 +2343,15 @@ LIXINGREN_API_MAP = {
 }
 
 SHARADAR_API_MAP = {
-    'us_ticker_change':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；按年分段是任务粒度
-        ['us_ticker_change', 'none', 'none', '', '', 'Y', '365', 'us_stock_basic'],
     'us_stock_daily':  # [已审 20261025] stocks：from/to 两端包含(实测)；不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按日期倒序
         ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split'],
     'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
         ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
-    'us_split':  # [已审 20261025] 与 us_ticker_change 同一个接口
+    'us_split':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序
         ['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
-    'us_dividend':  # [已审 20261025] 与 us_ticker_change 同一个接口
+    'us_dividend':  # [已审 20261025] 与 us_split 同一个接口
         ['us_dividend', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
-    'us_spinoff':  # [已审 20261025] 与 us_ticker_change 同一个接口
+    'us_spinoff':  # [已审 20261025] 与 us_split 同一个接口
         ['us_spinoff', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
     'us_equity_change':  # [已审 20261112] fundamentals：from/to 按申报日(date)过滤(文档)、两端包含(实测)；lastupdated.gte(文档)/lte(实测)按最后修改日；
         # 不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按申报日倒序

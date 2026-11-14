@@ -326,9 +326,6 @@ TABLE_MASTERS = {
     'us_spinoff':
         ['us_spinoff', '美股分拆上市', 'events', 'E-US', 'd', '', '', ''],
 
-    'us_ticker_change':
-        ['us_ticker_change', '美股代码变更', 'events', 'E-US', 'd', '', '', ''],
-
     'us_equity_change':
         ['us_equity_change', '美股股本变动', 'events', 'E-US', 'd', '', '', ''],
 
@@ -725,13 +722,17 @@ TABLE_SCHEMA = {
                         '30年'],
          'prime_keys': [0]},
 
-    'us_stock_basic':  # 美股基本信息表
-        {'columns':    ['ts_code', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip'],
-         'dtypes':     ['varchar(20)', 'varchar(255)', 'varchar(10)',
-                        'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)'],
-         'remarks':    ['股票代码', '公司名称', '交易所(NASDAQ/NYSE/AMEX)',
-                        '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)'],
-         'prime_keys': [0]
+    'us_stock_basic':  # 美股基本信息表：一行 = 一只证券用某个代码、某个名称的一段时间(sharadarfuncs._history_rows)
+        {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip',
+                        'list_date', 'cur_code', 'src_error'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)',
+                        'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
+                        'date', 'varchar(20)', 'varchar(1)'],
+         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称(Sharadar)', '交易所(NASDAQ/NYSE/AMEX)',
+                        '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)',
+                        '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
+                        '源错(Y：手动查实数据源记错，这个代码/名称没真用过，只是数据存在它下面)'],
+         'prime_keys': [0, 1]
         },
 
     'name_changes':  # 股票名称变更表
@@ -1036,12 +1037,6 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'ann_date', 'record_date', 'pay_date'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'date', 'date', 'date'],
          'remarks':    ['股票代码', '除权除息日', '每股分红（税前，美元，同日多笔合计）', '公告日', '股权登记日', '派息日'],
-         'prime_keys': [0, 1]},
-
-    'us_ticker_change':  # 代码变更(Sharadar actions tickerchangefrom/to 两行合一)：ts_code 是现在的代码(来源把历史都挪到它下面)，
-        {'columns':    ['ts_code', 'change_date', 'old_code', 'new_code', 'name'],   # 来回改过的，new_code 是当时改成的代码
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'varchar(20)', 'varchar(80)'],
-         'remarks':    ['现在的代码', '生效日', '旧代码', '新代码(当时)', '公司名'],
          'prime_keys': [0, 1]},
 
     'us_equity_change':  # 美股股本变动(Sharadar fundamentals ARQ + us_split)：总股本每变一次一行；每日股本 = 不晚于当天的最新一行

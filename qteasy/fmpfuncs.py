@@ -194,12 +194,19 @@ def us_trade_calendar(start: str = None,
 
 
 def us_stock_basic(exchange: str = 'ALL', **_) -> pd.DataFrame:  # C 行附带 start/end，用不上
-    """美股股票池基本信息：(VONE 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
+    """美股基本信息：今天的股票池(_us_pool) + Sharadar 维护的代码、名称历史(sharadarfuncs.us_basic_rows)，返回要写回的行。
+    股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的照旧在表里、照旧下载，退市才截止。"""
+    from qteasy.sharadarfuncs import us_basic_rows
+    return us_basic_rows(_us_pool(exchange))
+
+
+def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
+    """美股股票池：(VONE 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
 
     VONE(Vanguard Russell 1000 ETF)跟踪 Russell 1000(美国公司，按市值取前约 1000 只，无盈利等偏好)；持仓与
     screener(三大交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
-    名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，同一代码有多行时
-    (正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
+    交易所、行业、国家取自 screener(名称以 Sharadar 为准，这里的不用)；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
+    同一代码有多行时(正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
     exchange 为 ALL / 空时不过滤，否则只返回该交易所的股票。
     """
     columns = ['ts_code', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip']
@@ -874,7 +881,8 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
     end_ts = (pd.Timestamp(regulate_date_format(end, force_format='date')) if end
               else pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None)) + pd.Timedelta(days=1)
     from qteasy import QT_DATA_SOURCE
-    stock_codes = set(QT_DATA_SOURCE.read_table_data('us_stock_basic').index)
+    basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
+    stock_codes = set(basic[basic['end_date'].isna()].index.get_level_values('ts_code'))   # 只要现在的行
     if not stock_codes:
         raise RuntimeError('latest-financial-statements is filtered by us_stock_basic, which is empty')
 
@@ -983,6 +991,7 @@ def _pick_same_day(res: pd.DataFrame, daily_table: str) -> pd.DataFrame:
     foreign = set()
     if daily_table == 'us_stock_daily':
         basic = ds.read_table_data('us_stock_basic', shares=','.join(sorted(set(res['ts_code']))), primary_key_in_index=False)
+        basic = basic[basic['end_date'].isna()]   # 只要现在的行
         if not basic.empty:
             foreign = set(basic.loc[basic['country'] != 'US', 'ts_code'])
     dup = res.duplicated(['ts_code', 'ex_date'], keep=False)
@@ -1040,7 +1049,10 @@ def _earnings_calendar(basic_table: str) -> pd.DataFrame:
                           fmt='%Y-%m-%d'))
         seg_start = seg_end + pd.Timedelta(days=1)
     from qteasy import QT_DATA_SOURCE
-    stock_codes = set(QT_DATA_SOURCE.read_table_data(basic_table).index)
+    basic = QT_DATA_SOURCE.read_table_data(basic_table)
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
+        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    stock_codes = set(basic.index)
     if not stock_codes:
         raise RuntimeError(f'earnings calendar is filtered by {basic_table}, which is empty')
     rows = [r for r in data if r.get('symbol') in stock_codes]
@@ -1115,7 +1127,8 @@ def us_dividend_calendar(start: str = None,
                  _fmp_get('dividends-calendar', **{'from': start, 'to': end}),
                  fmt='%Y-%m-%d')
     from qteasy import QT_DATA_SOURCE
-    stock_codes = set(QT_DATA_SOURCE.read_table_data('us_stock_basic').index)
+    basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
+    stock_codes = set(basic[basic['end_date'].isna()].index.get_level_values('ts_code'))   # 只要现在的行
     if not stock_codes:
         raise RuntimeError('us_dividend_calendar is filtered by us_stock_basic, which is empty')
     return _us_dividend_frame([r for r in data if r.get('symbol') in stock_codes], start, end)  # 先过滤再解析
@@ -1129,7 +1142,10 @@ def _fmp_calendar(endpoint: str, basic_table: str, frame, start: str, end: str) 
                  lambda start, end: _fmp_get(endpoint, **{'from': start, 'to': end}),
                  fmt='%Y-%m-%d')
     from qteasy import QT_DATA_SOURCE
-    stock_codes = set(QT_DATA_SOURCE.read_table_data(basic_table).index)
+    basic = QT_DATA_SOURCE.read_table_data(basic_table)
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
+        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    stock_codes = set(basic.index)
     if not stock_codes:
         raise RuntimeError(f'{endpoint} is filtered by {basic_table}, which is empty')
     return frame([r for r in data if r.get('symbol') in stock_codes], start, end)  # 先过滤再解析

@@ -21,6 +21,7 @@ import pandas as pd
 from qteasy.__init__ import logger_core, QT_CONFIG
 from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime
 from qteasy.api_guard import guard, cached_request
+from qteasy.datatables import get_built_in_table_schema
 
 ERRORS_TO_CHECK_ON_RETRY = Exception
 
@@ -143,43 +144,272 @@ def _to_shr_ticker(ts_code: str) -> str:
     return ts_code.replace('-', '.')
 
 
-def us_ticker_change(start: str = None, end: str = None) -> pd.DataFrame:
-    """美股代码变更(Sharadar actions)，[start, end] 左右闭，只留本地 us_stock_basic 里的代码。
-    每次改名两行：ticker 都是现在的代码(来源把历史挪到新代码下)，tickerchangefrom 的 contraticker 是旧代码，
-    tickerchangeto 的是当时改成的代码；按(代码, 日期)合成一行。value、contraname 这两列对改名没有值，不存。
-    """
-    start = regulate_date_format(start, force_format='date') if start else None
-    end = regulate_date_format(end, force_format='date') if end else None
-    raw = guard('actions', dict(start=start, end=end),
-                lambda start, end:
-                _shr_get('actions', action='tickerchangefrom,tickerchangeto', **{'from': start, 'to': end}),
-                fmt='%Y-%m-%d')
-    raw = _frame(raw, {'date': 'date', 'action': 'str', 'ticker': 'str', 'name': 'str', 'contraticker': 'str'})
-    from qteasy import QT_DATA_SOURCE
-    codes = {_to_shr_ticker(c): c for c in QT_DATA_SOURCE.read_table_data('us_stock_basic').index}
-    if not codes:
-        raise RuntimeError('us_ticker_change is filtered by us_stock_basic, which is empty')
-    raw = raw[raw['ticker'].isin(codes)]
-    if raw['date'].isna().any():   # 日期缺失是数据源的脏数据：丢弃并警告
-        warnings.warn(f'sharadar actions tickerchange: dropped {raw["date"].isna().sum()} records without date')
-        raw = raw[raw['date'].notna()]
-    if raw.empty:
-        return pd.DataFrame()
-    pair = raw.pivot_table(index=['ticker', 'date', 'name'], columns='action', values='contraticker', aggfunc='first').reset_index()
-    return pd.DataFrame({
-        'ts_code':     pair['ticker'].map(codes),
-        'change_date': pair['date'],
-        'old_code':    pair.get('tickerchangefrom'),
-        'new_code':    pair.get('tickerchangeto'),
-        'name':        pair['name'],
-    })
+def _from_shr_ticker(ticker: str) -> str:
+    """Sharadar 代码 → qteasy(FMP)代码：'.' 换成 '-'(BRK.B → BRK-B)。"""
+    return ticker.replace('.', '-')
 
+
+def _ticker_batches(codes: list) -> list:
+    """多个代码(本库写法)放进一个 ticker 参数：最多 30 个、逗号连接最长 200 字符(超出返回 400，报错原文)，切批，返回 Sharadar 写法"""
+    batches, batch = [], []
+    for ticker in map(_to_shr_ticker, codes):
+        if batch and (len(batch) == 30 or len(','.join(batch + [ticker])) > 200):
+            batches.append(batch)
+            batch = []
+        batch.append(ticker)
+    return batches + [batch] if batch else batches
+
+
+def _shr_code_events(start: str, end: str, codes: list = None) -> pd.DataFrame:
+    """actions 里的改代码、改名、退市 → _history_rows 的事件表(ticker, date, kind, old, new；代码为本库写法)，[start, end] 左右闭。
+    ticker 是 Sharadar 现在的代码(来源把历史挪到它下面)；改代码、改名各 from/to 两行，按(代码, 日期)合成一行，缺一边的
+    是数据源的脏数据，丢弃并警告；新旧相同的不是变化，不要。给 codes(本库写法)时分批只拉这些代码，否则拉全市场。"""
+    kinds = 'tickerchangefrom,tickerchangeto,namechangefrom,namechangeto,delisted'
+    raws = []
+    for batch in _ticker_batches(codes) if codes is not None else [None]:
+        tickers = {} if batch is None else {'ticker': ','.join(batch)}
+        raws.append(guard('actions', dict(start=start, end=end),
+                          lambda start, end: _shr_get('actions', action=kinds, **tickers, **{'from': start, 'to': end}),
+                          fmt='%Y-%m-%d'))
+    raw = _frame(pd.concat(raws, ignore_index=True) if raws else pd.DataFrame(),
+                 {'date': 'date', 'action': 'str', 'ticker': 'str', 'contraticker': 'str', 'contraname': 'str'})
+    if raw['date'].isna().any():   # 日期缺失是数据源的脏数据：丢弃并警告
+        warnings.warn(f'sharadar actions code/name change: dropped {raw["date"].isna().sum()} records without date')
+        raw = raw[raw['date'].notna()]
+    out = []
+    for kind, old, new, col in (('code', 'tickerchangefrom', 'tickerchangeto', 'contraticker'),
+                                ('name', 'namechangefrom', 'namechangeto', 'contraname')):
+        part = raw[raw['action'].isin([old, new])]
+        if part.empty:
+            continue
+        pair = (part.pivot_table(index=['ticker', 'date'], columns='action', values=col, aggfunc='first')
+                .reindex(columns=[old, new]).reset_index())
+        bad = pair[old].isna() | pair[new].isna()
+        if bad.any():
+            warnings.warn(f'sharadar actions {old}/{new}: dropped {bad.sum()} records without both sides: '
+                          f'{sorted(set(pair.loc[bad, "ticker"]))[:5]}')
+        pair = pair[~bad & (pair[old] != pair[new])]
+        out.append(pd.DataFrame({'ticker': pair['ticker'], 'date': pair['date'], 'kind': kind,
+                                 'old': pair[old], 'new': pair[new]}))
+    gone = raw[raw['action'] == 'delisted']
+    out.append(pd.DataFrame({'ticker': gone['ticker'], 'date': gone['date'], 'kind': 'delist', 'old': None, 'new': None}))
+    res = pd.concat(out, ignore_index=True)
+    res['ticker'] = res['ticker'].map(_from_shr_ticker)
+    code = res['kind'] == 'code'
+    res.loc[code, 'old'] = res.loc[code, 'old'].map(_from_shr_ticker)
+    res.loc[code, 'new'] = res.loc[code, 'new'].map(_from_shr_ticker)
+    return res
+
+
+def _shr_securities(codes: list) -> pd.DataFrame:
+    """tickers 表里这些代码(本库写法)的 stocks 行 → index 本库代码，列 list_date(最早价格日)、name、delist_date(已退市的最后
+    价格日，在交易的为空)。同一代码在交易的优先，都退市了取最后价格日最晚的。Sharadar stocks 不收的(优先股、权证、票据)、
+    还没有价格的不返回。分批(每只 ≤5 行：stocks、fundamentals 等各一行)。"""
+    raws = [guard('tickers', dict(), lambda: _shr_get('tickers', ticker=','.join(batch))) for batch in _ticker_batches(codes)]
+    raw = pd.concat(raws, ignore_index=True) if raws else pd.DataFrame(columns=['table'])
+    raw = _frame(raw[raw['table'] == 'stocks'], {'ticker': 'str', 'name': 'str', 'isdelisted': 'str', 'firstpricedate': 'date',
+                                                  'lastpricedate': 'date'}).dropna(subset=['firstpricedate'])
+    live = raw[raw['isdelisted'] == 'N']
+    if live['ticker'].duplicated().any():
+        raise RuntimeError(f'sharadar tickers: more than one live stock for {sorted(set(live.loc[live["ticker"].duplicated(), "ticker"]))}')
+    raw = raw.sort_values(['isdelisted', 'lastpricedate'], ascending=[True, False]).drop_duplicates('ticker')
+    return pd.DataFrame({'list_date': raw['firstpricedate'].values, 'name': raw['name'].values,
+                         'delist_date': raw['lastpricedate'].where(raw['isdelisted'] == 'Y').values},
+                        index=raw['ticker'].map(_from_shr_ticker).values)
+
+
+def us_basic_rows(snapshot: pd.DataFrame) -> pd.DataFrame:
+    """按 Sharadar 算 us_stock_basic 要写回的行(代码、名称历史，见 _history_rows)。snapshot：今天的股票池(本库代码 + 属性列)。
+
+    股票池里本地没有现在行的代码：查 tickers 得上市日、名称，再拉它的全部改代码、改名历史倒推出各行(Sharadar stocks 不收的
+    不加)；本地已有的：拉最近一段全市场的改代码、改名、退市套用，从本地最晚的起止日往前推 lookback 天起(Sharadar 事后补登)。
+    """
+    from qteasy import QT_DATA_SOURCE
+    lookback = 30
+    columns = get_built_in_table_schema('us_stock_basic')[0]
+    stored = QT_DATA_SOURCE.read_table_data('us_stock_basic', primary_key_in_index=False).reindex(columns=columns)
+    today = pd.Timestamp.now(tz=_US_TZ).strftime('%Y-%m-%d')
+    new_codes = sorted(set(snapshot['ts_code']) - set(stored.loc[stored['end_date'].isna(), 'ts_code']))
+    info = _shr_securities(new_codes) if new_codes else pd.DataFrame(columns=['list_date', 'name'])
+    if len(new_codes) > len(info):
+        logger_core.info(f'us_stock_basic: {len(new_codes) - len(info)} codes not live stocks in sharadar, not added: '
+                         f'{sorted(set(new_codes) - set(info.index))[:10]}')
+    none = pd.DataFrame(columns=['ticker', 'date', 'kind', 'old', 'new'])
+    new_events = _shr_code_events('1900-01-01', today, list(info.index)) if len(info) else none
+    if stored.empty:
+        events = none
+    else:
+        last = pd.to_datetime(pd.concat([stored['start_date'], stored['end_date']])).max()
+        events = _shr_code_events((last - pd.Timedelta(days=lookback)).strftime('%Y-%m-%d'), today)
+    return _history_rows(stored, events, info, new_events, snapshot.set_index('ts_code'))
+
+
+# ---- us_stock_basic 的代码、名称历史：一行 = 一只证券用某个代码、某个名称的一段时间，主键(代码, 起始日)；
+# 同一只证券各行的现代码、上市日相同。数据表按下载时的代码存、永不挪，读的时候按这张表拼(tools/database_api/kline.py)。
+
+_KIND_ORDER = {'code': 0, 'name': 1, 'delist': 2}   # 同一天先改代码再改名：改名落在改代码新开的行上，不必改主键
+
+
+def _as_dates(rows: pd.DataFrame) -> pd.DataFrame:
+    """起止日、上市日统一成 Timestamp(数据库读出来可能是 date)"""
+    return rows.assign(**{c: pd.to_datetime(rows[c], format='mixed') for c in ('start_date', 'end_date', 'list_date')})
+
+
+def _history_rows(stored: pd.DataFrame, events: pd.DataFrame, new_info: pd.DataFrame, new_events: pd.DataFrame,
+           attrs: pd.DataFrame) -> pd.DataFrame:
+    """把数据源的事件、新证券并进基本信息表，返回要写回的行(改过的和新加的)，列同 stored。
+
+    stored:     本地全部行(含历史)，主键在列里；
+    events:     一段时间里全市场的事件：ticker(数据源现在的代码，来源把历史挪到它下面)、date、kind(code/name/delist)、
+                old、new(改代码为代码，改名为名称)；只用本地在跟的证券的；
+    new_info:   本地没有现在行、数据源收了的代码 → list_date、name，index 为代码；
+    new_events: new_info 各代码的全部历史事件，格式同 events；
+    attrs:      今天股票池的属性(index 代码)，就地更新现在的行，不开新行；名称以事件为准，不在这里更新。
+    任何一天一个代码只属于一只证券；事件与本地对不上(顺序颠倒、改代码撞上别的证券)时报错，不写。
+    """
+    columns = list(stored.columns)
+    rows = _as_dates(stored).to_dict('records')
+    changed = set()
+    pending, build = [events], []
+    stored_live = {r['ts_code']: r['list_date'] for r in rows if pd.isna(r['end_date'])}
+
+    for code, info in new_info.iterrows():
+        hist = new_events[new_events['ticker'] == code]
+        olds = hist.loc[hist['kind'] == 'code', 'old']
+        if any(stored_live.get(c) == info['list_date'] for c in olds):   # 本地还以旧代码在跟(上市日相同，是同一只)：
+            pending.append(hist)                                         # 数据源事后才登记的改代码，按事件处理
+        else:
+            build.append((code, info, hist))
+
+    events = pd.concat([e for e in pending if not e.empty], ignore_index=True) if any(not e.empty for e in pending) \
+        else pd.DataFrame(columns=['ticker', 'date', 'kind', 'old', 'new'])
+    events = (events.drop_duplicates(['ticker', 'date', 'kind', 'old', 'new'])
+              .assign(order=lambda e: e['kind'].map(_KIND_ORDER)).sort_values(['date', 'order'], kind='stable'))
+    for ticker, group in events.groupby('ticker', sort=False):
+        # 这串事件经过的代码从新往旧找本地现在的行：套用过的停在新代码上，没套用的停在旧代码上；
+        # 同一代码当天被别的证券接手(BAM 2022-12-12)时，从新往旧不会认错
+        steps = group.loc[group['kind'] == 'code', ['new', 'old']].to_numpy()[::-1].ravel()
+        i = next((j for c in dict.fromkeys([ticker, *steps]) if (j := _live_row(rows, c)) is not None), None)
+        if i is not None:
+            _apply_events(rows, i, group, changed)
+
+    for code, info, hist in build:   # 新证券最后加：它可能接手当天刚被改走的代码(BAM 2022-12-12)
+        first = len(rows)
+        rows.extend(_build_rows(code, info, hist, columns, attrs))
+        changed.update(range(first, len(rows)))
+
+    attr_cols = [c for c in attrs.columns if c in columns and c not in ('ts_code', 'name')]
+    for i, r in enumerate(rows):
+        if pd.isna(r['end_date']) and r['ts_code'] in attrs.index:
+            new = attrs.loc[r['ts_code'], attr_cols]
+            diff = [c for c in attr_cols if not (pd.isna(new[c]) and pd.isna(r[c])) and new[c] != r[c]]
+            if diff:
+                r.update({c: new[c] for c in diff})
+                changed.add(i)
+
+    _check_rows(rows)
+    return pd.DataFrame([rows[i] for i in sorted(changed)], columns=columns)
+
+
+def _live_row(rows: list, code: str):
+    """code 现在的行的下标，没有返回 None"""
+    hit = [i for i, r in enumerate(rows) if r['ts_code'] == code and pd.isna(r['end_date'])]
+    if len(hit) > 1:
+        raise RuntimeError(f'code history: {code} has {len(hit)} live rows')
+    return hit[0] if hit else None
+
+
+def _build_rows(code: str, info: pd.Series, hist: pd.DataFrame, columns: list, attrs: pd.DataFrame) -> list:
+    """新证券：从现在的代码、名称按历史事件倒推出各行；最早一行从上市日起，上市日前的、同一天连发造成的空行不要。
+    已退市的(info 的 delist_date 不空)最后一行截止到退市日，退市后的事件不管。"""
+    delist = info.get('delist_date')
+    segs, ts_code, name, end = [], code, info['name'], (None if pd.isna(delist) else delist)
+    hist = hist[hist['kind'] != 'delist']
+    if not pd.isna(delist):
+        hist = hist[hist['date'] <= delist]
+    hist = hist.assign(order=hist['kind'].map(_KIND_ORDER))
+    for ev in hist.sort_values(['date', 'order'], kind='stable').iloc[::-1].itertuples():
+        segs.append(dict(ts_code=ts_code, name=name, start_date=ev.date, end_date=end))
+        end = ev.date - pd.Timedelta(days=1)
+        if ev.kind == 'code':
+            if ev.new != ts_code:
+                raise RuntimeError(f'code history: {code} history breaks at {ev.date:%Y-%m-%d}: {ev.old}→{ev.new}, '
+                                   f'expected →{ts_code}')
+            ts_code = ev.old
+        else:
+            name = ev.old
+    segs.append(dict(ts_code=ts_code, name=name, start_date=info['list_date'], end_date=end))
+    segs = [s for s in segs if pd.isna(s['end_date']) or s['end_date'] >= max(s['start_date'], info['list_date'])]
+    segs[-1]['start_date'] = info['list_date']
+    base = dict.fromkeys(columns)
+    live = {c: attrs.loc[code, c] for c in attrs.columns if c in columns and c not in ('ts_code', 'name')} \
+        if code in attrs.index else {}
+    return [{**base, **(live if pd.isna(s['end_date']) else {}), **s, 'cur_code': code, 'list_date': info['list_date']}
+            for s in segs]
+
+
+def _apply_events(rows: list, i: int, group: pd.DataFrame, changed: set):
+    """一只证券(现在的行下标 i)按日期顺序套用事件；已套用过的(重跑、窗口重叠)跳过"""
+    key = (rows[i]['cur_code'], rows[i]['list_date'])
+    for ev in group.itertuples():
+        members = [j for j, r in enumerate(rows) if (r['cur_code'], r['list_date']) == key]
+        live = [j for j in members if pd.isna(rows[j]['end_date'])]
+        if ev.kind == 'code' and any(rows[j]['ts_code'] == ev.new and rows[j]['start_date'] == ev.date for j in members):
+            continue
+        if ev.kind == 'name' and any(rows[j]['name'] == ev.new and rows[j]['start_date'] == ev.date for j in members):
+            continue
+        if not live:   # 退市后的事件不管：Sharadar 把退市证券的代码让给别人时给它改名(SUPN → SUPN1 2026-11-02)
+            continue
+        r = rows[live[0]]
+        if ev.date < r['start_date'] or (ev.kind == 'code' and ev.date == r['start_date']):
+            raise RuntimeError(f'code history: {r["ts_code"]} {ev.kind} on {ev.date:%Y-%m-%d} is not after its live row '
+                               f'(from {r["start_date"]:%Y-%m-%d}); fix by hand')
+        if ev.kind == 'delist':
+            r['end_date'] = ev.date
+            changed.add(live[0])
+            continue
+        if ev.kind == 'code':
+            if r['ts_code'] != ev.old:
+                raise RuntimeError(f'code history: {ev.old}→{ev.new} on {ev.date:%Y-%m-%d}, but live code is {r["ts_code"]}')
+            if _live_row(rows, ev.new) is not None:
+                raise RuntimeError(f'code history: {ev.old}→{ev.new} on {ev.date:%Y-%m-%d}, but {ev.new} is live '
+                                   f'for another security')
+        if ev.date == r['start_date']:   # 同一天改代码后又改名：改在新开的行上
+            r['name'] = ev.new
+            changed.add(live[0])
+            continue
+        r['end_date'] = ev.date - pd.Timedelta(days=1)
+        rows.append({**r, 'start_date': ev.date, 'end_date': None,
+                     **({'ts_code': ev.new} if ev.kind == 'code' else {'name': ev.new})})
+        changed.update([live[0], len(rows) - 1])
+        if ev.kind == 'code':
+            for j in members + [len(rows) - 1]:
+                rows[j]['cur_code'] = ev.new
+                changed.add(j)
+            key = (ev.new, key[1])
+
+
+def _check_rows(rows: list):
+    """1. 同一代码的各段不重叠：任何一天一个代码只属于一只证券；
+    2. 代码被重用时，新证券的上市日要晚于老证券用这个代码的最后一天：数据源把新证券改用这个代码之前的历史也放在
+       这个代码下，上市日早了，补历史就会覆盖老证券存在这个代码下的数据。违反时报错，手动处理。"""
+    df = pd.DataFrame(rows, columns=['ts_code', 'start_date', 'end_date', 'cur_code', 'list_date'])
+    df = df.sort_values(['ts_code', 'start_date'])
+    prev = df.groupby('ts_code').shift()
+    after = df.duplicated('ts_code')
+    overlap = after & (prev['end_date'].isna() | (prev['end_date'] >= df['start_date']))
+    reused = after & ((prev['cur_code'] != df['cur_code']) | (prev['list_date'] != df['list_date']))
+    bad = df[overlap | (reused & (df['list_date'] <= prev['end_date']))]
+    if not bad.empty:
+        raise RuntimeError(f'code history: rows of the same code overlap, or a reused code\'s new security listed before '
+                           f'the old one left it: {sorted(set(bad["ts_code"]))[:10]}')
 
 
 def _local_codes():
     """本地 us_stock_basic 的代码：Sharadar 写法 → 本库写法。"""
     from qteasy import QT_DATA_SOURCE
-    codes = {_to_shr_ticker(c): c for c in QT_DATA_SOURCE.read_table_data('us_stock_basic').index}
+    basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
+    codes = {_to_shr_ticker(c): c for c in basic[basic['end_date'].isna()].index.get_level_values('ts_code')}   # 只要现在的行
     if not codes:
         raise RuntimeError('filtered by us_stock_basic, which is empty')
     return codes
