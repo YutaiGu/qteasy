@@ -722,16 +722,16 @@ TABLE_SCHEMA = {
                         '30年'],
          'prime_keys': [0]},
 
-    'us_stock_basic':  # 美股基本信息表：一行 = 一只证券用某个代码、某个名称的一段时间(sharadarfuncs._history_rows)
+    'us_stock_basic':  # 美股基本信息表：一行 = 一只证券用某个代码的一段时间，只记此刻的状态(sharadarfuncs._diff_rows)
         {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip',
                         'list_date', 'cur_code', 'src_error'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
                         'date', 'varchar(20)', 'varchar(1)'],
-         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称(Sharadar)', '交易所(NASDAQ/NYSE/AMEX)',
+         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称', '交易所(NASDAQ/NYSE/AMEX)',
                         '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)',
                         '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
-                        '源错(Y：手动查实数据源记错，这个代码/名称没真用过，只是数据存在它下面)'],
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
          'prime_keys': [0, 1]
         },
 
@@ -1034,27 +1034,28 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1, 2]},
 
     'us_dividend':
-        {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'ann_date', 'record_date', 'pay_date'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'date', 'date', 'date'],
-         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，美元，同日多笔合计）', '公告日', '股权登记日', '派息日'],
+        {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'currency', 'ann_date', 'record_date', 'pay_date'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'varchar(6)', 'date', 'date', 'date'],
+         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日', '股权登记日', '派息日'],
          'prime_keys': [0, 1]},
 
-    'us_equity_change':  # 美股股本变动(Sharadar fundamentals ARQ + us_split)：总股本每变一次一行；每日股本 = 不晚于当天的最新一行
-        {'columns':    ['ts_code', 'change_date', 'change_reason', 'total_share'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double'],
-         'remarks':    ['股票代码', '变动日期(财报申报日或拆股日)', '变动原因(财报/拆股/财报+拆股)', '总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)'],
-         'prime_keys': [0, 1]},
+    'us_equity_change':  # 股本变动：一天一类变动一行；每日股本 = 不晚于当天的最新一行的 total_share
+        {'columns':    ['ts_code', 'change_date', 'change_type', 'change_shares', 'total_share'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double', 'double'],
+         'remarks':    ['股票代码', '变动日期', '变动类型(拆合股/回购注销/增发/激励/转股/校准/其他；校准 = 数据源只给总股本，变动股数是期间净额)',
+                        '这一类变动的股数(增为正，减为负；没有上一行时为空)', '当天全部变动之后的总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)'],
+         'prime_keys': [0, 1, 2]},
 
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
-        {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator', 'split_type'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'varchar(20)'],
-         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '来源类型：FMP stock-split / stock-dividend，Sharadar split'],
+        {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'double'],
+         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数'],
          'prime_keys': [0, 1]},
 
     'us_spinoff':  # 分拆上市：股数不变，价格跌掉分出去的价值；同日可分出多家子公司
-        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double'],
-         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值(美元)'],
+        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)'],
+         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种'],
          'prime_keys': [0, 1, 2]},
 
     'hk_dividend':  # 港股分红(理杏仁 hk/company/dividend)：每条公告一行(含"无股息"的公告)，列名对齐 A 股 dividend

@@ -2344,12 +2344,15 @@ SHARADAR_API_MAP = {
         ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split'],
     'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
         ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
-    'us_split':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序
-        ['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
+    'us_split':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；逐只按代码查(全量)
+        [['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
+         ['us_split', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '']],
     'us_dividend':  # [已审 20261025] 与 us_split 同一个接口
-        ['us_dividend', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
+        [['us_dividend', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
+         ['us_dividend', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split']],
     'us_spinoff':  # [已审 20261025] 与 us_split 同一个接口
-        ['us_spinoff', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
+        [['us_spinoff', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic,us_split'],
+         ['us_spinoff', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split']],
     'us_equity_change':  # [已审 20261112] fundamentals：from/to 按申报日(date)过滤(文档)、两端包含(实测)；lastupdated.gte(文档)/lte(实测)按最后修改日；
         # 不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按申报日倒序
         [['us_equity_change_latest', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_split'],

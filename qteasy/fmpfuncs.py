@@ -193,8 +193,8 @@ def us_trade_calendar(start: str = None,
     return list(pd.to_datetime(cal.loc[cal['is_open'] == 1, 'cal_date'])[::-1])
 
 
-def us_stock_basic(exchange: str = 'ALL', **_) -> pd.DataFrame:  # C 行附带 start/end，用不上
-    """美股基本信息：今天的股票池(_us_pool) + Sharadar 维护的代码、名称历史(sharadarfuncs.us_basic_rows)，返回要写回的行。
+def us_stock_basic(exchange: str = 'ALL', **_) -> pd.DataFrame:  # C 行附带 start/end，用不上：基本信息只看此刻
+    """美股基本信息：此刻的股票池(_us_pool) 和本地上次的样子找不同(sharadarfuncs.us_basic_rows)，返回要写回的行。
     股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的照旧在表里、照旧下载，退市才截止。"""
     from qteasy.sharadarfuncs import us_basic_rows
     return us_basic_rows(_us_pool(exchange))
@@ -205,7 +205,7 @@ def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
 
     VONE(Vanguard Russell 1000 ETF)跟踪 Russell 1000(美国公司，按市值取前约 1000 只，无盈利等偏好)；持仓与
     screener(三大交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
-    交易所、行业、国家取自 screener(名称以 Sharadar 为准，这里的不用)；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
+    名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
     同一代码有多行时(正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
     exchange 为 ALL / 空时不过滤，否则只返回该交易所的股票。
     """
@@ -931,7 +931,7 @@ def us_cashflow_latest(start: str = None, end: str = None) -> pd.DataFrame:
     return _us_latest_statements('us_cashflow', start, end)
 
 
-def _us_dividend_frame(data: list, start: str, end: str, daily_table: str = 'us_stock_daily') -> pd.DataFrame:
+def _us_dividend_frame(data: list, start: str, end: str, daily_table: str = 'us_stock_daily', currency: str = 'USD') -> pd.DataFrame:
     """把 FMP 分红记录(dividends / dividends-calendar 字段相同)整理成 us_dividend 表，只留除息日在 [start, end] 内的。
 
     列名与 A 股 dividend 表相同含义的保持一致；cash_div_tax 为每股税前金额、交易币种(美股美元、港股港币)，不按之后的拆股调整：
@@ -954,6 +954,7 @@ def _us_dividend_frame(data: list, start: str, end: str, daily_table: str = 'us_
         'ts_code':     raw['symbol'],
         'ex_date':     pd.to_datetime(raw['date']),
         'cash_div_tax': raw['dividend'].astype('float64'),
+        'currency':    currency,
         'ann_date':    pd.to_datetime(raw['declarationDate'].replace(no_date, None)),
         'record_date': pd.to_datetime(raw['recordDate'].replace(no_date, None)),
         'pay_date':    pd.to_datetime(raw['paymentDate'].replace(no_date, None)),
@@ -1158,11 +1159,11 @@ def hk_dividend(ts_code: str = None, start: str = None, end: str = None) -> pd.D
                  _fmp_get('dividends', symbol=ts_code, limit=1000))
     if len(data) >= 1000:
         raise RuntimeError(f'dividends {ts_code} returned {len(data)} rows = api max, may be incomplete')
-    return _us_dividend_frame(data, start, end, 'hk_stock_daily')
+    return _us_dividend_frame(data, start, end, 'hk_stock_daily', 'HKD')
 
 
 def hk_dividend_calendar(start: str = None, end: str = None) -> pd.DataFrame:
-    return _fmp_calendar('dividends-calendar', 'hk_stock_basic', lambda d, a, b: _us_dividend_frame(d, a, b, 'hk_stock_daily'), start, end)
+    return _fmp_calendar('dividends-calendar', 'hk_stock_basic', lambda d, a, b: _us_dividend_frame(d, a, b, 'hk_stock_daily', 'HKD'), start, end)
 
 
 def _us_split_frame(data: list, start: str, end: str) -> pd.DataFrame:
@@ -1175,7 +1176,6 @@ def _us_split_frame(data: list, start: str, end: str) -> pd.DataFrame:
         'ex_date':     pd.to_datetime(raw['date']),
         'numerator':   raw['numerator'].astype('float64'),
         'denominator': raw['denominator'].astype('float64'),
-        'split_type':  raw['splitType'],
     })
     if start:
         res = res[res['ex_date'] >= pd.Timestamp(regulate_date_format(start, force_format='date'))]
