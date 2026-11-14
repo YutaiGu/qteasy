@@ -483,10 +483,10 @@ TABLE_MASTERS = {
         ['options_daily', '期权每日行情', 'data', 'OPT', 'd', '', '', ''],
 
     'stock_adj_factor':
-        ['adj_factors', '股票价格复权系数', 'adj', 'E', 'd', '', '', ''],
+        ['adj_ratios', '股票除权比率', 'adj', 'E', 'd', '', '', ''],
 
     'fund_adj_factor':
-        ['adj_factors', '基金价格复权系数', 'adj', 'FD', 'd', '', '', ''],
+        ['adj_ratios', '基金除权比率', 'adj', 'FD', 'd', '', '', ''],
 
     'stock_indicator':
         ['stock_indicator', '股票技术指标', 'data', 'E', 'd', '', '', ''],
@@ -712,7 +712,7 @@ TABLE_SCHEMA = {
     'fx_daily':  # 外汇日线行情(FMP historical-price-eod/full)，列名同 us_daily
         {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol'],
          'dtypes':     ['varchar(10)', 'date', 'double', 'double', 'double', 'double', 'double'],
-         'remarks':    ['货币对代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量'],
+         'remarks':    ['货币对代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(不明)'],   # FMP 没说外汇的 vol 是什么
          'prime_keys': [0, 1]},
 
     'us_treasury':  # 美国国债收益率(FMP treasury-rates)，期限列名同 shibor

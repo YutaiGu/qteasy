@@ -1821,7 +1821,7 @@ TUSHARE_API_MAP = {
     'options_daily':
         ['options_daily', 'trade_date', 'trade_date', '20150209', '', '', ''],
 
-    'stock_adj_factor':  # [已审 20261012] 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
+    'stock_adj_factor':  # [已审 20261012] 全市场按交易日 offset 翻页取全(稳定，越界返回空页)；存除权比率，见 tsfuncs._adj_ratios
         [['adj_factors', 'trade_date', 'trade_date', '19901219', '', 'C', ''],
          ['adj_factors', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
@@ -1997,9 +1997,6 @@ AKSHARE_API_MAP = {
 
     'stock_hourly':
         ['stock_hourly', 'qt_code', 'table_index', 'stock_basic', '', 'Y', '10'],
-
-    'stock_adj_factor':
-        ['stock_adj_factor', 'qt_code', 'table_index', 'stock_basic', '', 'Y', '30'],
 
     'index_daily':
         ['index_daily', 'qt_code', 'table_index', 'index_basic', 'SH,SZ', 'Y', '30'],

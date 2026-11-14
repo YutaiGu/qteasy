@@ -20,6 +20,7 @@ from qteasy.utilfuncs import (
     regulate_date_format,
     list_to_str_format,
     retry,
+    prev_market_trade_day,
 )
 
 ERRORS_TO_CHECK_ON_RETRY = Exception
@@ -1278,35 +1279,62 @@ def fund_daily(ts_code=None,
     return res
 
 
+def _adj_ratios(factors: pd.DataFrame, since=None) -> pd.DataFrame:
+    """tushare 累计复权因子(每天一行) → 除权比率(adj_ratios 表，同美股、港股)：每只按日期，因子变了的那天存 当天 ÷ 前一天，
+    没变的不存；每只第一行没有前一天，不算。给 since 时只留这天起的。"""
+    df = factors.assign(adj_factor=pd.to_numeric(factors['adj_factor'], errors='coerce'),
+                        trade_date=pd.to_datetime(factors['trade_date'])).dropna(subset=['adj_factor'])
+    df = df.sort_values(['ts_code', 'trade_date'])
+    df['adj_ratio'] = df['adj_factor'] / df.groupby('ts_code')['adj_factor'].shift()
+    df = df[df['adj_ratio'].notna() & (df['adj_ratio'] != 1)]
+    if since is not None:
+        df = df[df['trade_date'] >= pd.Timestamp(since)]
+    return df[['ts_code', 'trade_date', 'adj_ratio']].reset_index(drop=True)
+
+
+def _factors_by_day(api: str, trade_date: str) -> pd.DataFrame:
+    """全市场单日的累计复权因子：offset 翻到空页取全(C 行)，页大小由接口默认，偏移按实际返回行数推进"""
+    pro = ts.pro_api()
+    pages, offset = [], 0
+    while True:
+        page = guard(api, dict(trade_date=trade_date), lambda trade_date:
+                     getattr(pro, api)(trade_date=trade_date, offset=offset))
+        if page.empty:
+            break
+        pages.append(page)
+        offset += len(page)
+    return pd.concat(pages, ignore_index=True) if pages else page
+
+
+def _ratios_of_day(api: str, trade_date: str) -> pd.DataFrame:
+    """全市场单日的除权比率：当天和上一交易日的因子各拉一次相除(停牌的也有因子行)；上一交易日没有的(当天新上市，
+    或没想到的缺行)逐只拉到上一交易日的历史补前一天，拉不到的是新上市，没有比率。"""
+    prev = prev_market_trade_day(trade_date).strftime('%Y%m%d')
+    today, before = _factors_by_day(api, trade_date), _factors_by_day(api, prev)
+    pro = ts.pro_api()
+    missing = sorted(set(today['ts_code']) - set(before['ts_code'])) if not today.empty else []
+    extra = [guard(api, dict(ts_code=code, start='19900101', end=prev), lambda ts_code, start, end:
+                   getattr(pro, api)(ts_code=ts_code, start_date=start, end_date=end)).sort_values('trade_date').tail(1)
+             for code in missing]
+    return _adj_ratios(pd.concat([before, today, *extra], ignore_index=True), since=trade_date)
+
+
 def adj_factors(ts_code=None,
                 trade_date=None,
                 start=None,
                 end=None):
+    """股票除权比率(adj_ratios 表)：tushare adj_factor 给的是累计复权因子，每天一行，换成只在除权日有行的
+    当天 ÷ 前一天(_adj_ratios)。全市场单日见 _ratios_of_day；逐只从 start 的上一交易日拉到 end，只留 [start, end] 的。
     """
-
-    ts_code:
-    trade_date:
-    start:
-    end:
-
-    Returns
-    -------
-    """
-    pro = ts.pro_api()
-    if trade_date and not ts_code:  # 全市场单日：offset 翻到空页取全(C 行)，页大小由接口默认，偏移按实际返回行数推进
-        pages, offset = [], 0
-        while True:
-            page = guard('adj_factor', dict(trade_date=trade_date), lambda trade_date:
-                         pro.adj_factor(trade_date=trade_date, offset=offset))
-            if page.empty:
-                break
-            pages.append(page)
-            offset += len(page)
-        res = pd.concat(pages, ignore_index=True) if pages else page
+    if trade_date and not ts_code:
+        res = _ratios_of_day('adj_factor', trade_date)
     else:
-        res = guard('adj_factor', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
+        pro = ts.pro_api()
+        frm = prev_market_trade_day(start).strftime('%Y%m%d') if start else None
+        raw = guard('adj_factor', dict(ts_code=ts_code, trade_date=trade_date, start=frm, end=end),
                     lambda ts_code, trade_date, start, end:
                     pro.adj_factor(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
+        res = _adj_ratios(raw, since=start)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: adj_factors with ts_code={ts_code}, '
                      f'trade_date={trade_date}, start_date={start}, end_date={end}')
     return res
@@ -1316,20 +1344,16 @@ def fund_adj(ts_code=None,
              trade_date=None,
              start=None,
              end=None):
-    """
-
-    ts_code:
-    trade_date:
-    start:
-    end:
-
-    Returns
-    -------
-    """
-    pro = ts.pro_api()
-    res = guard('fund_adj', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
-                lambda ts_code, trade_date, start, end:
-                pro.fund_adj(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
+    """基金除权比率(adj_ratios 表)：tushare fund_adj 同 adj_factor，是累计复权因子，换法同 adj_factors。"""
+    if trade_date and not ts_code:
+        res = _ratios_of_day('fund_adj', trade_date)
+    else:
+        pro = ts.pro_api()
+        frm = prev_market_trade_day(start).strftime('%Y%m%d') if start else None
+        raw = guard('fund_adj', dict(ts_code=ts_code, trade_date=trade_date, start=frm, end=end),
+                    lambda ts_code, trade_date, start, end:
+                    pro.fund_adj(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
+        res = _adj_ratios(raw, since=start)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: fund_adj with ts_code={ts_code}, '
                      f'trade_date={trade_date}, start_date={start}, end_date={end}')
     return res
