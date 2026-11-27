@@ -134,7 +134,7 @@ class EstimateDatabase:
             from qteasy import QT_DATA_SOURCE
             data_source = QT_DATA_SOURCE
         ts_code = df['ts_code'].iloc[0]
-        existing = data_source.read_table_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
+        existing = data_source.read_security_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
         if existing.empty:
             return df
         existing['target_date'] = pd.to_datetime(existing['target_date'])

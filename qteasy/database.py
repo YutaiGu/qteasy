@@ -159,6 +159,27 @@ def _clip_df_to_column_dtypes(df: pd.DataFrame, columns: list, dtypes: list) -> 
     return out
 
 
+def _security_segments(rows: pd.DataFrame, symbol: str) -> dict:
+    """多行基本信息表 rows 里 symbol 所属证券用过的每个代码 → (这只证券用它的时段, 别的证券用它的时段)，
+    时段为 [(起, 止)]，止为空到今天；按起始日排，最后的是现在用的。表里没有这个代码时只有它自己、不限时段。"""
+    if symbol not in set(rows['ts_code']):
+        return {symbol: ([(pd.NaT, pd.NaT)], [])}
+    last = rows[rows['ts_code'] == symbol].sort_values('start_date').iloc[-1]   # 最近用这个代码的证券(同一代码各段不重叠)
+    mine = (rows['cur_code'] == last['cur_code']) & (rows['list_date'] == last['list_date'])
+    spans = lambda r: list(zip(r['start_date'], r['end_date']))
+    codes = rows[mine].sort_values('start_date')['ts_code'].unique()
+    return {code: (spans(rows[mine & (rows['ts_code'] == code)]), spans(rows[~mine & (rows['ts_code'] == code)]))
+            for code in codes}
+
+
+def _within(days: pd.Series, spans: list) -> pd.Series:
+    """days 里落在任一时段 [起, 止] 内的；起或止为空即不限"""
+    hit = pd.Series(False, index=days.index)
+    for a, b in spans:
+        hit |= (days >= a if pd.notna(a) else True) & (days <= b if pd.notna(b) else True)
+    return hit
+
+
 class DataSource:
     """管理本地历史数据存储（文件或数据库）的统一入口对象。
 
@@ -1458,14 +1479,16 @@ class DataSource:
         在用户使用DataType对象大量读取数据时，通常需要重复从同一张数据表中以同样的参数获取数据
         为了提升读取速度，可以将数据表的数据缓存到内存中，以减少读取时间，但在正常的数据表操作中
         并不适合使用缓存，因为数据表通常需要实时刷新，因此本函数仅供DataType对象读取数据使用
+        按证券拼接改过代码的历史(read_security_data)，每行标成请求的代码
         """
 
-        return self.read_table_data(
+        return self.read_security_data(
                 table,
                 shares=shares,
                 start=start,
                 end=end,
                 primary_key_in_index=primary_key_in_index,
+                relabel=True,
         )
 
     def read_table_data(self, table, *,
@@ -1610,6 +1633,61 @@ class DataSource:
             df = set_primary_key_frame(df, primary_key=primary_key, pk_dtypes=pk_dtypes)
 
         return df
+
+    def read_security_data(self, table, *,
+                           shares: Union[str, list] = None,
+                           start: str = None,
+                           end: str = None,
+                           primary_key_in_index: bool = True,
+                           relabel: bool = False,
+                           ) -> pd.DataFrame:
+        """ 按证券读：参数同 read_table_data，shares 里每只证券用过的各个代码按基本信息表(多行结构，见
+        DOWNLOAD_DESIGN #9)拼起来。别的证券用这个代码的时段不要；同一天几个代码都有(数据源把旧代码时期的也放在
+        新代码下)，只取那天正在用的代码的行。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
+        供按代码分组、不写回的调用方用。表是基本信息表、不按代码读、或对应的基本信息表不是多行结构时，同 read_table_data。
+        """
+        basic = self._security_basic(table)
+        if basic is None or shares is None:
+            return self.read_table_data(table, shares=shares, start=start, end=end,
+                                        primary_key_in_index=primary_key_in_index)
+        _, _, primary_key, pk_dtypes = get_built_in_table_schema(table)
+        time = next(k for k, t in zip(primary_key, pk_dtypes) if t in ('date', 'datetime'))
+        rows = self.read_table_data(basic, primary_key_in_index=False)
+        rows = rows.assign(**{c: pd.to_datetime(rows[c]) for c in ('start_date', 'end_date', 'list_date')})
+        parts = []
+        for share in (str_to_list(shares) if isinstance(shares, str) else shares):
+            segments = _security_segments(rows, share)
+            df = self.read_table_data(table, shares=list(segments), start=start, end=end, primary_key_in_index=False)
+            if df.empty:
+                continue
+            day = pd.to_datetime(df[time]).dt.normalize()
+            own = pd.Series(False, index=df.index)
+            others = pd.Series(False, index=df.index)
+            for code, (mine, theirs) in segments.items():
+                at = df['ts_code'] == code
+                own |= at & _within(day, mine)
+                others |= at & _within(day, theirs)
+            df, day, own = df[~others], day[~others], own[~others]
+            # 每天只取一个代码：那天正在用的优先，都不是时取最后用的(segments 按起始日排)
+            order = df['ts_code'].map({c: i for i, c in enumerate(segments)})
+            pick = (own.astype(int) * len(segments) + order).groupby(day).transform('max')
+            df = df[own.astype(int) * len(segments) + order == pick]
+            parts.append(df.assign(ts_code=share) if relabel else df)
+        if not parts:
+            return pd.DataFrame()
+        df = pd.concat(parts, ignore_index=True).sort_values([time, 'ts_code'], kind='stable', ignore_index=True)
+        if primary_key_in_index:
+            set_primary_key_index(df, primary_key, pk_dtypes)
+        return df
+
+    @staticmethod
+    def _security_basic(table):
+        """table 所属资产类型的多行基本信息表(有 cur_code 列)；table 本身是基本信息表或没有这样的表时为 None"""
+        if table not in TABLE_MASTERS or table_is_basics(table):
+            return None
+        asset_type = TABLE_MASTERS[table][3]
+        return next((t for t, m in TABLE_MASTERS.items() if table_is_basics(t) and m[3] == asset_type
+                     and 'cur_code' in get_built_in_table_schema(t)[0]), None)
 
     def export_table_data(self, table, file_name=None, file_path=None, shares=None, start=None, end=None):
         """ 将数据表中的数据读取出来之后导出到一个文件中，便于用户使用过程中小规模转移数据或察看数据

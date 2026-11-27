@@ -479,8 +479,8 @@ def _fmp_indicator(ts_code: str, start: str, end: str, daily_table: str) -> pd.D
     from qteasy import QT_DATA_SOURCE
     res = pd.DataFrame({'ts_code': ts_code, 'trade_date': pd.to_datetime(pd.DataFrame(data)['date']),
                         'total_mv': pd.DataFrame(data)['marketCap'].astype('float64')})
-    daily = QT_DATA_SOURCE.read_table_data(daily_table, shares=ts_code, start=start, end=end,
-                                           primary_key_in_index=False)
+    daily = QT_DATA_SOURCE.read_security_data(daily_table, shares=ts_code, start=start, end=end,
+                                              primary_key_in_index=False)
     if not daily.empty:
         close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index('trade_date')['close']
         res['total_share'] = res['total_mv'] / res['trade_date'].map(close).astype('float64')
@@ -571,11 +571,11 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
     from qteasy import QT_DATA_SOURCE as ds
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
-    raw = ds.read_table_data(daily, shares=ts_code, primary_key_in_index=False)
+    raw = ds.read_security_data(daily, shares=ts_code, primary_key_in_index=False)
     if raw.empty:
         return pd.DataFrame()
     close = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
-    shares = ds.read_table_data(indicator, shares=ts_code, primary_key_in_index=False) if indicator else pd.DataFrame()
+    shares = ds.read_security_data(indicator, shares=ts_code, primary_key_in_index=False) if indicator else pd.DataFrame()
     shares = (shares.assign(trade_date=pd.to_datetime(shares['trade_date'])).set_index('trade_date')['total_share']
               .pipe(pd.to_numeric, errors='coerce').dropna().sort_index()) if not shares.empty \
               else pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
@@ -584,13 +584,13 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
         pos = close.index.searchsorted(pd.to_datetime(dates))
         return close.index[pos.clip(max=len(close) - 1)]
     ratio = {}
-    spl = ds.read_table_data(split, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    spl = ds.read_security_data(split, shares=ts_code, start=start, end=end, primary_key_in_index=False)
     for t, r in zip(on_day(spl['ex_date']), spl['numerator'] / spl['denominator']) if not spl.empty else []:
         before, after = shares[shares.index < t], shares[shares.index >= t]
         if len(before) and len(after) and abs(after.iloc[0] / before.iloc[-1] * r - 1) < 0.02:
             continue  # 分拆且价格已被往回除
         ratio[t] = ratio.get(t, 1.0) * r
-    div = ds.read_table_data(dividend, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    div = ds.read_security_data(dividend, shares=ts_code, start=start, end=end, primary_key_in_index=False)
     for t, d in (div.groupby(on_day(div['ex_date']))['cash_div_tax'].sum().items() if not div.empty else []):
         i = close.index.get_loc(t)
         if i == 0 or not close.iloc[i - 1] > d > 0:
@@ -683,7 +683,7 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
     数值列不信任接口回传的类型，按 SCHEMA 转换后再交 changelog 比较。
     """
     from qteasy import QT_DATA_SOURCE
-    income = QT_DATA_SOURCE.read_table_data(income_table, shares=ts_code, primary_key_in_index=False)
+    income = QT_DATA_SOURCE.read_security_data(income_table, shares=ts_code, primary_key_in_index=False)
     if income.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in {income_table}, currency unknown, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
@@ -1007,7 +1007,7 @@ def _pick_same_day(res: pd.DataFrame, daily_table: str) -> pd.DataFrame:
     for tk, g_all in todo.groupby('ts_code'):
         lo = (g_all['ex_date'].min() - pd.Timedelta(days=10)).strftime('%Y-%m-%d')
         hi = (g_all['ex_date'].max() + pd.Timedelta(days=10)).strftime('%Y-%m-%d')
-        raw = ds.read_table_data(daily_table, shares=tk, start=lo, end=hi, primary_key_in_index=False)
+        raw = ds.read_security_data(daily_table, shares=tk, start=lo, end=hi, primary_key_in_index=False)
         data = [] if raw.empty else guard('historical-price-eod/dividend-adjusted', dict(ts_code=tk, start=lo, end=hi),
                                           lambda ts_code, start, end:
                                           _fmp_get('historical-price-eod/dividend-adjusted', symbol=ts_code, **{'from': start, 'to': end}),
@@ -1373,11 +1373,12 @@ def _hk_fill_rows(res: pd.DataFrame, table: str, columns: list) -> pd.DataFrame:
     if res.empty:
         return res
     from qteasy import QT_DATA_SOURCE
-    local = QT_DATA_SOURCE.read_table_data(table, shares=res['ts_code'].iloc[0], primary_key_in_index=False)
+    local = QT_DATA_SOURCE.read_security_data(table, shares=res['ts_code'].iloc[0], primary_key_in_index=False)
     if local.empty:
         return pd.DataFrame()
     keys = local[['ts_code', 'end_date', 'period']].assign(end_date=lambda d: pd.to_datetime(d['end_date']))
-    res = res.assign(end_date=pd.to_datetime(res['end_date'])).merge(keys, on=['ts_code', 'end_date', 'period'])
+    # 代码取本地那一行存的(改代码前的期在旧代码下)
+    res = res.drop(columns='ts_code').assign(end_date=pd.to_datetime(res['end_date'])).merge(keys, on=['end_date', 'period'])
     return res[['ts_code', 'end_date', 'period'] + columns]
 
 

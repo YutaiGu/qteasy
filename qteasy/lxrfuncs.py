@@ -363,7 +363,7 @@ def _live_basic(ts_code: str) -> pd.DataFrame:
 def _local_rows(table: str, ts_code: str) -> pd.DataFrame:
     """本地事件表里这只股票的全部行(下载函数读依赖表用)"""
     from qteasy import QT_DATA_SOURCE
-    return QT_DATA_SOURCE.read_table_data(table, shares=ts_code, primary_key_in_index=False)
+    return QT_DATA_SOURCE.read_security_data(table, shares=ts_code, primary_key_in_index=False)
 
 
 def hk_split(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
@@ -488,7 +488,7 @@ def hk_mainbz(ts_code: str = None, start: str = None, end: str = None) -> pd.Dat
         return pd.DataFrame()
     if raw.empty:
         return pd.DataFrame()
-    income = QT_DATA_SOURCE.read_table_data('hk_income', shares=ts_code, primary_key_in_index=False)
+    income = QT_DATA_SOURCE.read_security_data('hk_income', shares=ts_code, primary_key_in_index=False)
     annual = income.loc[income['period'] == 'Y', 'period_end'] if not income.empty else pd.Series(dtype=object)
     if annual.empty:
         logger_core.info(f'hk_mainbz {ts_code}: no annual report in hk_income, period name undefined, skipped')

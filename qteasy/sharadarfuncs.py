@@ -375,8 +375,8 @@ def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) 
         'ev_ebitda':  raw['evebitda'].values,
     })
     from qteasy import QT_DATA_SOURCE
-    daily = QT_DATA_SOURCE.read_table_data('us_stock_daily', shares=ts_code, start=start, end=end,
-                                           primary_key_in_index=False)
+    daily = QT_DATA_SOURCE.read_security_data('us_stock_daily', shares=ts_code, start=start, end=end,
+                                              primary_key_in_index=False)
     if not daily.empty:
         close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index('trade_date')['close']
         res['total_share'] = res['total_mv'] / res['trade_date'].map(close).astype('float64')
@@ -475,7 +475,7 @@ def us_spinoff(ts_code: str = None, start: str = None, end: str = None) -> pd.Da
 def _local_splits(ts_code: str = None) -> pd.DataFrame:
     """本地 us_split(照表存的 Sharadar split) → _later_splits 用的 ts_code、date、value；不传代码读全部。"""
     from qteasy import QT_DATA_SOURCE
-    local = QT_DATA_SOURCE.read_table_data('us_split', shares=ts_code, primary_key_in_index=False)
+    local = QT_DATA_SOURCE.read_security_data('us_split', shares=ts_code, primary_key_in_index=False)
     if local.empty:
         return pd.DataFrame(columns=['ts_code', 'date', 'value'])
     return pd.DataFrame({'ts_code': local['ts_code'], 'date': pd.to_datetime(local['ex_date']),
@@ -590,9 +590,9 @@ def us_equity_change_latest(start: str = None, end: str = None) -> pd.DataFrame:
     if not plain.empty:   # 变动股数接着本地区间前的最后一行算
         spl = _local_splits()
         filing = _us_filings(plain, spl)
-        before = QT_DATA_SOURCE.read_table_data('us_equity_change', shares=','.join(filing.index.unique(0)), start=history,
-                                                end=(pd.Timestamp(start) - pd.Timedelta(days=1)).strftime('%Y-%m-%d'),
-                                                primary_key_in_index=False)
+        before = QT_DATA_SOURCE.read_security_data('us_equity_change', shares=','.join(filing.index.unique(0)), start=history,
+                                                   end=(pd.Timestamp(start) - pd.Timedelta(days=1)).strftime('%Y-%m-%d'),
+                                                   primary_key_in_index=False, relabel=True)
         last = (before.assign(change_date=pd.to_datetime(before['change_date'])).sort_values('change_date')
                 .groupby('ts_code').last() if not before.empty else pd.DataFrame(columns=['change_date', 'total_share']))
         for code, f in filing.groupby(level=0):
@@ -617,13 +617,13 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE as ds
-    raw = ds.read_table_data('us_stock_daily', shares=ts_code, primary_key_in_index=False)
+    raw = ds.read_security_data('us_stock_daily', shares=ts_code, primary_key_in_index=False)
     if raw.empty:
         return pd.DataFrame()
     close = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
 
     def read(table):  # 事件归到下一个交易日；超出本地价格的不写
-        df = ds.read_table_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+        df = ds.read_security_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
         if df.empty:
             return df
         date = pd.to_datetime(df['ex_date'])
