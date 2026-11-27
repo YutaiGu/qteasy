@@ -318,7 +318,7 @@ TABLE_MASTERS = {
         ['us_dividend', '美股现金分红', 'events', 'E-US', 'd', '', '', ''],
 
     'hk_dividend':
-        ['hk_dividend', '港股现金分红', 'events', 'E-HK', 'd', '', '', ''],
+        ['us_dividend', '港股现金分红', 'events', 'E-HK', 'd', '', '', ''],
 
     'us_split':
         ['us_split', '美股拆股合股', 'events', 'E-US', 'd', '', '', ''],
@@ -329,14 +329,20 @@ TABLE_MASTERS = {
     'us_equity_change':
         ['us_equity_change', '美股股本变动', 'events', 'E-US', 'd', '', '', ''],
 
+    'us_allotment':
+        ['us_allotment', '美股供股(配股)', 'events', 'E-US', 'd', '', '', ''],
+
+    'hk_allotment':
+        ['us_allotment', '港股供股(配股)', 'events', 'E-HK', 'd', '', '', ''],
+
     'hk_split':
         ['us_split', '港股拆股合股', 'events', 'E-HK', 'd', '', '', ''],
 
+    'hk_spinoff':
+        ['hk_spinoff', '港股分拆(实物分派)', 'events', 'E-HK', 'd', '', '', ''],
+
     'hk_equity_change':
         ['hk_equity_change', '港股股本变动', 'events', 'E-HK', 'd', '', '', ''],
-
-    'hk_repurchase':
-        ['hk_repurchase', '港股回购', 'events', 'E-HK', 'd', '', '', ''],
 
     'hk_mainbz':
         ['hk_mainbz', '港股营收构成', 'report', 'E-HK', 'q', '', '', ''],
@@ -663,17 +669,18 @@ TABLE_SCHEMA = {
          'prime_keys': [0]
          },
 
-    'hk_stock_basic':  # 港股基本信息表：us_stock_basic 的列 + cnname + 理杏仁 hk/company 的字段
-        {'columns':    ['ts_code', 'name', 'cnname', 'exchange', 'sector', 'industry', 'sub_industry', 'industry_code', 'country', 'isin', 'cusip',
-                        'list_date', 'shares_per_lot', 'fs_type', 'mutual_markets', 'a_code'],
-         'dtypes':     ['varchar(20)', 'varchar(255)', 'varchar(80)', 'varchar(10)',
+    'hk_stock_basic':  # 港股基本信息表：us_stock_basic 的结构(一行 = 一只证券用某个代码的一段时间) + cnname + 理杏仁 hk/company 的字段
+        {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'cnname', 'exchange', 'sector', 'industry', 'sub_industry', 'industry_code',
+                        'country', 'isin', 'cusip', 'list_date', 'shares_per_lot', 'fs_type', 'mutual_markets', 'a_code', 'cur_code', 'src_error'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(80)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(80)', 'varchar(12)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
-                        'date', 'int', 'varchar(20)', 'varchar(20)', 'varchar(20)'],
-         'remarks':    ['股票代码', '公司名称(英文)', '公司名称(简体中文)', '交易所',
+                        'date', 'int', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(1)'],
+         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '公司名称(英文)', '公司名称(简体中文)', '交易所',
                         '恒生行业分类一级', '恒生行业分类二级', '恒生行业分类三级', '三级行业代码(如 H702015，前缀即一二级)', '国家', 'ISIN', 'CUSIP',
-                        '上市日期', '每手股数', '财报类型(non_financial/bank/security/insurance/reit/other_financial)',
-                        '互联互通(ah 等，逗号分隔)', 'A+H 对应的 A 股代码'],
-         'prime_keys': [0]
+                        '上市日(理杏仁 ipoDate)', '每手股数', '财报类型(non_financial/bank/security/insurance/reit/other_financial)',
+                        '互联互通(ah 等，逗号分隔)', 'A+H 对应的 A 股代码', '现代码(同一只证券各行相同)',
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
+         'prime_keys': [0, 1]
          },
 
     'us_fund_basic':  # 美股ETF基本信息表(FMP etf/info)，只存不随时间变的字段
@@ -1047,40 +1054,34 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1, 2]},
 
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
-        {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'double'],
-         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数'],
+        {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator', 'ann_date'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'date'],
+         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '公告日'],
          'prime_keys': [0, 1]},
 
     'us_spinoff':  # 分拆上市：股数不变，价格跌掉分出去的价值；同日可分出多家子公司
-        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)'],
-         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种'],
+        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency', 'ann_date'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date'],
+         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日'],
          'prime_keys': [0, 1, 2]},
 
-    'hk_dividend':  # 港股分红(理杏仁 hk/company/dividend)：每条公告一行(含"无股息"的公告)，列名对齐 A 股 dividend
-        {'columns':    ['ts_code', 'ann_date', 'content', 'fs_end_date', 'div_proc', 'cash_div', 'currency', 'div_amount', 'h_div_amount',
-                        'annual_np', 'payout_ratio', 'bonus_shares_profit', 'bonus_shares_reserve', 'record_date', 'ex_date', 'pay_date'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(255)', 'date', 'varchar(30)', 'double', 'varchar(6)', 'double', 'double',
-                        'double', 'float', 'double', 'double', 'date', 'date', 'date'],
-         'remarks':    ['股票代码', '公告日期', '内容(接口原文)', '对应财报期末(接口 fsEndDate)', '状态(implemented 等)', '每股分红(currency 币种)', '币种',
-                        '总分红金额(港币)', 'H 股股东分红金额', '年度净利润(港币)', '年度净利润分红比例', '送股(股)', '转增(股)',
-                        '股权登记日', '除权除息日', '分红到账日'],
-         'prime_keys': [0, 1, 2]},
+    'us_allotment':  # 供股(配股)：低于市价向老股东配售新股；复权乘 前收 ÷ 理论除权价，理论除权价 = (前收 + ratio × price) ÷ (1 + ratio)
+        {'columns':    ['ts_code', 'ex_date', 'ratio', 'price', 'currency', 'ann_date', 'shares'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'varchar(6)', 'date', 'double'],
+         'remarks':    ['股票代码', '除权日', '每股配售新股数', '配股价', '币种', '公告日', '配售总股数'],
+         'prime_keys': [0, 1]},
 
-    'hk_equity_change':  # 港股股本变动(理杏仁 hk/company/equity-change)：翌日披露报表 + 月报表，每次变动一行；每日股本 = 公告日不晚于当天的最新一行
-        {'columns':    ['ts_code', 'change_date', 'ann_date', 'change_reason', 'total_share', 'h_share'],
-         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'double', 'double'],
-         'remarks':    ['股票代码', '变动日期', '公告日期', '变动原因(繁体，接口原文)', '总股本', 'H 股股本'],
-         'prime_keys': [0, 1, 2]},
+    'hk_spinoff':  # 列同 us_spinoff；理杏仁只在公告文字里写子公司，代码不知道，不进主键
+        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency', 'ann_date'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date'],
+         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日'],
+         'prime_keys': [0, 1]},
 
-    'hk_repurchase':  # 港股回购(理杏仁 hk/company/repurchase)：每笔回购一行，股本口径为总 H 股
-        {'columns':    ['ts_code', 'trade_date', 'security_type', 'method', 'vol', 'high', 'low', 'avg_price', 'amount',
-                        'currency', 'vol_ytd', 'ratio_ytd', 'form_date', 'board_type'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'varchar(20)', 'double', 'float', 'float', 'float', 'double',
-                        'varchar(6)', 'double', 'float', 'date', 'varchar(10)'],
-         'remarks':    ['股票代码', '回购日期', '证券类型(ORD 等)', '回购方式(exchange 等)', '回购股数', '最高价', '最低价', '成交均价',
-                        '总金额', '币种', '本年内自决议通过以来回购股数', '自决议通过以来回购股数占当时股本比例', '申报表日期', '板块(main 等)'],
+    'hk_equity_change':  # 与 us_equity_change 相同，多一列 H 股股本
+        {'columns':    ['ts_code', 'change_date', 'change_type', 'change_shares', 'total_share', 'h_share'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double', 'double', 'double'],
+         'remarks':    ['股票代码', '变动日期', '变动类型(同 us_equity_change)', '这一类变动的股数(增为正，减为负；没有上一行时为空)',
+                        '当天全部变动之后的总股本', '当天全部变动之后的 H 股股本'],
          'prime_keys': [0, 1, 2]},
 
     'hk_income':  # 港股：us_income 的列(理杏仁能对上的科目填进去) + 理杏仁 ps.* 其余科目(列名 ps_代码)

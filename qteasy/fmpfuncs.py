@@ -19,7 +19,7 @@ import pandas as pd
 
 from qteasy._arg_validators import QT_CONFIG
 from qteasy.__init__ import logger_core
-from qteasy.utilfuncs import regulate_date_format, to_timezone_datetime
+from qteasy.utilfuncs import regulate_date_format, to_timezone_datetime, get_current_timezone_datetime
 from qteasy.api_guard import guard, cached_request
 
 _FMP_BASE = 'https://financialmodelingprep.com/stable'
@@ -249,67 +249,68 @@ def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
     return res
 
 
-def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上
-    """港股股票池基本信息：HKSE 在交易、非 ETF/基金的股票中，有分析师预期(未来目标期)的那些。
-
-    池子跟着预期走：这套表是为 estimates 建的，只收有人覆盖的股票：任一未来目标期 EPS 预测人数 > 1(只有 1 人的
-    不是共识，约占一半)。候选来自 screener(约 2600 只)，每只查一次 analyst-estimates；通过的再查 profile 取
-    ISIN、CUSIP 和交易币种：双柜台(如 89988.HK 人民币柜台)与港币柜台
-    ISIN 相同，同一 ISIN 优先留 currency 为 HKD 的那个。缺 ISIN 的丢弃并警告。列与 us_stock_basic 相同。
-    一次刷新约 3600 次调用：本地表非空时不调接口、不写入，返回空；要重建先清表。
-    """
-    from qteasy import QT_DATA_SOURCE
-    if not QT_DATA_SOURCE.read_table_data('hk_stock_basic').empty:
-        logger_core.info('hk_stock_basic is not empty, skipped; clear the table to rebuild')
-        return pd.DataFrame()
-    columns = ['ts_code', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip']
-    today = pd.Timestamp.now(tz='America/New_York').strftime('%Y-%m-%d')
-    trading_currency = 'HKD'
-    min_analysts = 2
-
-    rows, page = [], 0
-    while True:
-        data = guard('company-screener', dict(), lambda:
-                     _fmp_get('company-screener', exchange='HKSE', isEtf='false', isFund='false',
-                              isActivelyTrading='true', page=page))
-        if not data:
-            break
-        rows.extend(data)
-        page += 1
-    screener = pd.DataFrame(rows)
-    if screener.empty:
-        raise ValueError('company-screener(HKSE) returned no data')
-    screener = screener.drop_duplicates('symbol').set_index('symbol')
-
-    covered = []
-    for symbol in screener.index:
-        data = guard('analyst-estimates', dict(ts_code=symbol), lambda ts_code:
-                     _fmp_get('analyst-estimates', symbol=ts_code, period='annual', page=0, limit=1000))
-        if any((item.get('date') or '') >= today and (item.get('numAnalystsEps') or 0) >= min_analysts
-               for item in data):
-            covered.append(symbol)
-    profiles = pd.DataFrame([item for symbol in covered for item in
-                             guard('profile', dict(ts_code=symbol), lambda ts_code: _fmp_get('profile', symbol=ts_code))])
-    profiles = profiles.drop_duplicates('symbol').set_index('symbol').reindex(covered)
-    dirty = profiles['isin'].fillna('').eq('')
-    if dirty.any():
-        warnings.warn(f'FMP profile(HKSE): dropped {dirty.sum()} stocks without isin: {list(profiles.index[dirty])[:5]}')
-    kept = profiles[~dirty]
-    prefer = (kept.assign(_hkd=kept['currency'] == trading_currency)
-              .sort_values('_hkd', ascending=False, kind='stable').drop_duplicates('isin'))
-    kept = kept[kept.index.isin(prefer.index)]
-    info = screener.loc[kept.index]
-
-    return pd.DataFrame({
-        'ts_code':  info.index,
-        'name':     info['companyName'].values,
-        'exchange': info['exchangeShortName'].values,
-        'sector':   info['sector'].values,
-        'industry': info['industry'].values,
-        'country':  info['country'].values,
-        'isin':     kept['isin'].values,
-        'cusip':    kept['cusip'].replace('', None).values,
-    }, columns=columns)
+# hk_stock_basic 改由理杏仁下载(lxrfuncs.hk_stock_basic，多行结构)，这个单行版本停用
+# def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上
+#     """港股股票池基本信息：HKSE 在交易、非 ETF/基金的股票中，有分析师预期(未来目标期)的那些。
+#
+#     池子跟着预期走：这套表是为 estimates 建的，只收有人覆盖的股票：任一未来目标期 EPS 预测人数 > 1(只有 1 人的
+#     不是共识，约占一半)。候选来自 screener(约 2600 只)，每只查一次 analyst-estimates；通过的再查 profile 取
+#     ISIN、CUSIP 和交易币种：双柜台(如 89988.HK 人民币柜台)与港币柜台
+#     ISIN 相同，同一 ISIN 优先留 currency 为 HKD 的那个。缺 ISIN 的丢弃并警告。列与 us_stock_basic 相同。
+#     一次刷新约 3600 次调用：本地表非空时不调接口、不写入，返回空；要重建先清表。
+#     """
+#     from qteasy import QT_DATA_SOURCE
+#     if not QT_DATA_SOURCE.read_table_data('hk_stock_basic').empty:
+#         logger_core.info('hk_stock_basic is not empty, skipped; clear the table to rebuild')
+#         return pd.DataFrame()
+#     columns = ['ts_code', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip']
+#     today = pd.Timestamp.now(tz='America/New_York').strftime('%Y-%m-%d')
+#     trading_currency = 'HKD'
+#     min_analysts = 2
+#
+#     rows, page = [], 0
+#     while True:
+#         data = guard('company-screener', dict(), lambda:
+#                      _fmp_get('company-screener', exchange='HKSE', isEtf='false', isFund='false',
+#                               isActivelyTrading='true', page=page))
+#         if not data:
+#             break
+#         rows.extend(data)
+#         page += 1
+#     screener = pd.DataFrame(rows)
+#     if screener.empty:
+#         raise ValueError('company-screener(HKSE) returned no data')
+#     screener = screener.drop_duplicates('symbol').set_index('symbol')
+#
+#     covered = []
+#     for symbol in screener.index:
+#         data = guard('analyst-estimates', dict(ts_code=symbol), lambda ts_code:
+#                      _fmp_get('analyst-estimates', symbol=ts_code, period='annual', page=0, limit=1000))
+#         if any((item.get('date') or '') >= today and (item.get('numAnalystsEps') or 0) >= min_analysts
+#                for item in data):
+#             covered.append(symbol)
+#     profiles = pd.DataFrame([item for symbol in covered for item in
+#                              guard('profile', dict(ts_code=symbol), lambda ts_code: _fmp_get('profile', symbol=ts_code))])
+#     profiles = profiles.drop_duplicates('symbol').set_index('symbol').reindex(covered)
+#     dirty = profiles['isin'].fillna('').eq('')
+#     if dirty.any():
+#         warnings.warn(f'FMP profile(HKSE): dropped {dirty.sum()} stocks without isin: {list(profiles.index[dirty])[:5]}')
+#     kept = profiles[~dirty]
+#     prefer = (kept.assign(_hkd=kept['currency'] == trading_currency)
+#               .sort_values('_hkd', ascending=False, kind='stable').drop_duplicates('isin'))
+#     kept = kept[kept.index.isin(prefer.index)]
+#     info = screener.loc[kept.index]
+#
+#     return pd.DataFrame({
+#         'ts_code':  info.index,
+#         'name':     info['companyName'].values,
+#         'exchange': info['exchangeShortName'].values,
+#         'sector':   info['sector'].values,
+#         'industry': info['industry'].values,
+#         'country':  info['country'].values,
+#         'isin':     kept['isin'].values,
+#         'cusip':    kept['cusip'].replace('', None).values,
+#     }, columns=columns)
 
 
 def us_stock_daily(ts_code: str = None,
@@ -667,9 +668,9 @@ def period_label(dates, annual_date) -> pd.Series:
     return pd.to_datetime(fy.astype(str) + '-' + (q * 3).astype(str).str.zfill(2) + '-01') + pd.offsets.MonthEnd(0)
 
 
-def _fmp_estimates(ts_code: str, income_table: str, db) -> pd.DataFrame:
+def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.DataFrame:
     """单只股票的分析师一致预期快照(FMP analyst-estimates)，金额为财报申报币种，经 db.changelog 只留相对库内上一版
-    有实质变化的行。美股、港股共用，income_table / db 决定市场。
+    有实质变化的行。美股、港股共用，income_table / db 决定市场，time_zone 是该市场的时区(下载日按它取)。
 
     只留期末日晚于最新已披露财报的期：财年结束到财报发布之间共识仍有效，不能按今天切。最新财报及其币种读本地依赖表
     income_table(map 第 8 列声明，下载前已更新)；表里没有这只股(FMP 没有它的财报)则没有币种，跳过并警告。接口按 page
@@ -723,15 +724,16 @@ def _fmp_estimates(ts_code: str, income_table: str, db) -> pd.DataFrame:
     if (raw['target_period'] == 'Y').sum() == 0:
         warnings.warn(f'FMP analyst-estimates {ts_code}: no annual estimate, periods can not be named, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
-    dirty = raw['date'].fillna('').str.len() < 10
+    raw['date'] = to_timezone_datetime(raw['date'], 'America/New_York')
+    dirty = raw['date'].isna()
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
         raw = raw[~dirty]
 
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
-        trade_date=pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None),
-        target_date=period_label(raw['date'].str[:10], raw.loc[raw['target_period'] == 'Y', 'date'].str[:10].max()).values,
+        trade_date=get_current_timezone_datetime(time_zone).normalize(),   # 下载日，按表所属市场
+        target_date=period_label(raw['date'], raw.loc[raw['target_period'] == 'Y', 'date'].max()).values,
         currency=currency,
     )
     res = res[res['target_date'] > reported].reindex(columns=db.COLUMNS)
@@ -756,14 +758,14 @@ def us_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import UsEstimateDatabase
-    return _fmp_estimates(ts_code, 'us_income', UsEstimateDatabase())
+    return _fmp_estimates(ts_code, 'us_income', UsEstimateDatabase(), 'America/New_York')
 
 
 def hk_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import HkEstimateDatabase
-    return _fmp_estimates(ts_code, 'hk_income', HkEstimateDatabase())
+    return _fmp_estimates(ts_code, 'hk_income', HkEstimateDatabase(), 'Asia/Hong_Kong')
 
 
 def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
@@ -807,14 +809,15 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if not items:
         return pd.DataFrame(columns=db.COLUMNS)
     raw = pd.DataFrame(items)
-    dirty = raw['date'].fillna('').str.len() < 10
+    raw['date'] = to_timezone_datetime(raw['date'], 'America/New_York')
+    dirty = raw['date'].isna()
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
         raw = raw[~dirty]
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
-        trade_date=pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None),
-        target_date=pd.to_datetime(raw['date'].str[:10]) + pd.offsets.MonthEnd(0),
+        trade_date=get_current_timezone_datetime('Asia/Shanghai').normalize(),   # 下载日，按表所属市场
+        target_date=raw['date'] + pd.offsets.MonthEnd(0),
         target_period='Q',
         currency='CNY',
     )
@@ -848,7 +851,8 @@ def _us_financials_common(endpoint: str, ts_code: str) -> list:
         if len(data) >= 1000:
             raise RuntimeError(f'{endpoint} {ts_code} {period} returned {len(data)} rows = api max, may be incomplete')
         for item in data:
-            if len(item.get('date') or '') < 10 or not item.get('reportedCurrency'):
+            period_end = to_timezone_datetime(item.get('date'), 'America/New_York')
+            if pd.isna(period_end) or not item.get('reportedCurrency'):
                 warnings.warn(f'FMP {endpoint} {ts_code} {period}: dropped a record without date or reportedCurrency '
                               f'(date={item.get("date")!r}, fiscalYear={item.get("fiscalYear")!r})')
                 continue
@@ -858,7 +862,7 @@ def _us_financials_common(endpoint: str, ts_code: str) -> list:
                               f'(date={item.get("date")!r}, fiscalYear={item.get("fiscalYear")!r}, period={item.get("period")!r})')
                 continue
             item['_end_date'] = pd.Timestamp(f'{int(item["fiscalYear"])}-{q}')   # 报告期标识，与 A 股同义：财年第 N 季 → N 季末
-            item['_period_end'] = pd.Timestamp(item['date'][:10])              # 实际截止日
+            item['_period_end'] = period_end                                   # 实际截止日
             item['_period'] = 'Y' if period == 'annual' else 'Q'
             items.append(item)
     return items
@@ -871,15 +875,14 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
     """最近有新财报的股票(FMP latest-financial-statements)：收录日(dateAdded)在 [start, end] 内、且在股票表里的代码。
 
     该接口只认 page/limit，不认日期，返回全球公司：从最新一页往回翻，翻到收录日早于 start 为止；读本地的依赖表
-    us_stock_basic(map 第 8 列声明，下载前已更新)只留股票表里的代码。两端各放宽 1 天(收录时间的时区未知)，多拉的
+    us_stock_basic(map 第 8 列声明，下载前已更新)只留股票表里的代码。两端各放宽 1 天(收录时间按美东)，多拉的
     股票只是多写已有的行。只能回看最近一段时间：翻到最后一页仍未到 start 时报错。
     """
     max_page = 100   # 文档：page 最大 100；页大小由接口默认(250，也是文档上限)
-    if not start:
-        raise ValueError('latest-financial-statements needs a start date')
+    if not start or not end:
+        raise ValueError('latest-financial-statements needs start and end dates')
     start_ts = pd.Timestamp(regulate_date_format(start, force_format='date')) - pd.Timedelta(days=1)
-    end_ts = (pd.Timestamp(regulate_date_format(end, force_format='date')) if end
-              else pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None)) + pd.Timedelta(days=1)
+    end_ts = pd.Timestamp(regulate_date_format(end, force_format='date')) + pd.Timedelta(days=1)
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
     stock_codes = set(basic[basic['end_date'].isna()].index.get_level_values('ts_code'))   # 只要现在的行
@@ -892,7 +895,7 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
                      _fmp_get('latest-financial-statements', page=page))
         if not data:
             raise RuntimeError(f'latest-financial-statements page {page} is empty before reaching start={start}')
-        added = pd.to_datetime([r['dateAdded'][:10] for r in data])
+        added = pd.DatetimeIndex(to_timezone_datetime([r.get('dateAdded') for r in data], 'America/New_York').dt.normalize())
         codes.update(r['symbol'] for r, d in zip(data, added)
                      if start_ts <= d <= end_ts and r['symbol'] in stock_codes)
         if added.min() < start_ts:
@@ -1034,14 +1037,16 @@ def _pick_same_day(res: pd.DataFrame, daily_table: str) -> pd.DataFrame:
     return res[keep].reset_index(drop=True)
 
 
-def _earnings_calendar(basic_table: str) -> pd.DataFrame:
-    """即将发布的财报(FMP earnings-calendar)：发布日在未来 250 天内的，按本地股票表过滤，每个报告期一行。
+def _earnings_calendar(basic_table: str, start: str) -> pd.DataFrame:
+    """即将发布的财报(FMP earnings-calendar)：发布日在 start 起 250 天内的，按本地股票表过滤，每个报告期一行。
 
-    表只存未来，区间固定为 [今天, 今天+250](港股中报到年报约 240 天)，不用 refill 的区间；接口 ≤90 天，分段请求。
+    表存的是将要发布的日期，区间为 [start, start+250](港股中报到年报约 240 天)，不用 end；接口 ≤90 天，分段请求。
     confirmed=0 表示发布日是 FMP 预估。
     """
-    today = pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None)   # 美东的今天
-    data, seg_start, last = [], today, today + pd.Timedelta(days=250)
+    if not start:
+        raise ValueError('earnings calendar needs a start date')
+    first = pd.Timestamp(regulate_date_format(start, force_format='date'))
+    data, seg_start, last = [], first, first + pd.Timedelta(days=250)
     while seg_start <= last:
         seg_end = min(seg_start + pd.Timedelta(days=89), last)
         data.extend(guard('earnings-calendar', dict(start=seg_start.strftime('%Y-%m-%d'), end=seg_end.strftime('%Y-%m-%d')),
@@ -1079,12 +1084,12 @@ def _earnings_calendar(basic_table: str) -> pd.DataFrame:
     }).sort_values('report_date').drop_duplicates(['ts_code', 'end_date'], keep='last')
 
 
-def us_earnings(**_) -> pd.DataFrame:
-    return _earnings_calendar('us_stock_basic')
+def us_earnings(start: str = None, **_) -> pd.DataFrame:
+    return _earnings_calendar('us_stock_basic', start)
 
 
-def hk_earnings(**_) -> pd.DataFrame:
-    return _earnings_calendar('hk_stock_basic')
+def hk_earnings(start: str = None, **_) -> pd.DataFrame:
+    return _earnings_calendar('hk_stock_basic', start)
 
 
 def us_dividend(ts_code: str = None,
@@ -1236,7 +1241,7 @@ def us_income(ts_code: str = None,
         'end_date':             i['_end_date'],
         'period':               i['_period'],
         'period_end':           i['_period_end'],
-        'filing_date':          pd.Timestamp(i['filingDate'][:10]) if i.get('filingDate') else None,
+        'filing_date':          to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
         'fiscal_year':          i.get('fiscalYear', ''),
         'currency':             i['reportedCurrency'],
         'revenue':              i.get('revenue'),
@@ -1290,7 +1295,7 @@ def us_balance(ts_code: str = None,
         'end_date':                   i['_end_date'],
         'period':                     i['_period'],
         'period_end':                 i['_period_end'],
-        'filing_date':                pd.Timestamp(i['filingDate'][:10]) if i.get('filingDate') else None,
+        'filing_date':                to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
         'fiscal_year':                i.get('fiscalYear', ''),
         'currency':                   i['reportedCurrency'],
         'cash':                       i.get('cashAndCashEquivalents'),
@@ -1392,7 +1397,7 @@ def us_cashflow(ts_code: str = None,
         'end_date':               i['_end_date'],
         'period':                 i['_period'],
         'period_end':             i['_period_end'],
-        'filing_date':            pd.Timestamp(i['filingDate'][:10]) if i.get('filingDate') else None,
+        'filing_date':            to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
         'fiscal_year':            i.get('fiscalYear', ''),
         'currency':               i['reportedCurrency'],
         'net_income':             i.get('netIncome'),

@@ -1432,8 +1432,8 @@ def _ensure_date_sequence(
 ) -> tuple:
     """规范起止日期并裁剪到表最早日期之后，必要时交换起止。
 
-    strict=False（默认）用于 refill / 附加 start-end 分块：start/end 为 None、空串或
-    无法解析时分别回落到 first_date 与当天。strict=True 用于通道参数序列生成：
+    strict=False（默认）用于 refill / 附加 start-end 分块：start 为 None、空串或
+    无法解析时回落到 first_date；end 必须给，没给即抛错。strict=True 用于通道参数序列生成：
     start/end 必须为 YYYYMMDD 字符串，非法类型或格式时抛错。
 
 
@@ -1455,14 +1455,15 @@ def _ensure_date_sequence(
     """
 
     first_ts = pd.Timestamp(pd.to_datetime(first_date))
-    default_end = pd.Timestamp(pd.to_datetime('today').normalize())
 
     if strict:
         start_date = _parse_yyyymmdd_arg(start_date, 'start_date')
         end_date = _parse_yyyymmdd_arg(end_date, 'end_date')
     else:
         start_date = _normalize_refill_date(start_date, first_ts)
-        end_date = _normalize_refill_date(end_date, default_end)
+        end_date = _normalize_refill_date(end_date, None)
+        if end_date is None:
+            raise ValueError('end_date is required')
 
     return _bound_date_sequence(first_ts, start_date, end_date)
 
@@ -2163,8 +2164,9 @@ FMP_API_MAP = {
     'us_stock_basic':  # [已审 20261012] etf/holdings：api 只认 symbol，自保；company-screener 按 page 翻到空页
         ['us_stock_basic', 'exchange', 'list', 'ALL', '', 'C', ''],
 
-    'hk_stock_basic':  # [已审 20261012] company-screener 按 page 翻到空页；analyst-estimates、profile 只认 symbol
-        ['hk_stock_basic', 'none', 'none', '', '', 'C', ''],
+  # 停用，改由理杏仁下载(LIXINGREN_API_MAP)。
+  # 'hk_stock_basic':  # [已审 20261012] company-screener 按 page 翻到空页；analyst-estimates、profile 只认 symbol
+  #     ['hk_stock_basic', 'none', 'none', '', '', 'C', ''],
 
     'us_stock_daily':  # [已审 20261006] non-split-adjusted：from/to 两端包含；AAPL 1980年起
         ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
@@ -2241,7 +2243,7 @@ FMP_API_MAP = {
          # income-statement：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
          ['us_income', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 
-    'us_earnings':  # [已审 20261010] earnings-calendar：≤4000条、≤90天(文档)；区间固定为未来 250 天，函数内分段；返回全球股票
+    'us_earnings':  # [已审 20261010] earnings-calendar：≤4000条、≤90天(文档)；返回全球股票
         ['us_earnings', 'none', 'none', '', '', 'Y', '', 'us_stock_basic'],
 
     'hk_earnings':  # [已审 20261010] 同 us_earnings
@@ -2305,38 +2307,46 @@ FMP_API_MAP = {
 
 
 LIXINGREN_API_MAP = {
-    'hk_stock_basic':  # [已审 20261020] 函数内串三个接口，等价于三行，都在"每月 1/7/13/19/25 取一次"的锁里：
-        # hk/index/constituents  ['index', 'list', 'HSLI,HSMI,HSSI', '', 'C', '']：stockCodes ≤100(文档)，三个一次请求；不能翻页、文档无成分数上限(实测 232)，自保；缺任一指数或空成分即 raise
-        # hk/company             ['ts_code', 'list', '', '', 'C', '100']：stockCodes ≤100(文档)一批，每批按 pageIndex 翻到空页(越界返回空 data)
-        # hk/company/industries  ['ts_code', 'table_index', '', '', 'C', '']：逐只；不能翻页、无限额，一次返回该股全部层级(实测 ≤3 行)，自保
+    'hk_stock_basic':  # [已审 20261020] 函数内串三个接口，等价于三行：
+        # hk/index/constituents  ['index', 'list', 'HSLI,HSMI,HSSI', '', 'C', '']：永久次数额度，不许拿来测试；stockCodes ≤100(文档)；不能翻页、文档无成分数上限(实测 232)，自保
+        # hk/company             ['ts_code', 'list', '', '', 'C', '100']：stockCodes ≤100(文档)；按 pageIndex 翻到空页(越界返回空 data)
+        # hk/company/industries  ['ts_code', 'table_index', '', '', 'C', '']：不能翻页、无限额，一次返回该股全部层级(实测 ≤3 行)，自保
         ['hk_stock_basic', 'none', 'none', '', '', 'C', ''],
 
     'hk_stock_daily':  # [已审 20261020] hk/company/candlestick：startDate/endDate 两端包含，跨度 ≤10 年(文档)
         ['hk_stock_daily', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
 
-    'hk_stock_adj_factor':  # [已审 20261020] 与 hk_stock_daily 同一个接口；只取有 backwardComplexFactor 的行
-        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+    'hk_split':  # hk/company/split：只能逐股(文档+实测)；startDate/endDate 按公告日期、两端包含(实测)，跨度 ≤10 年(文档；实测 4018 天起 403)
+        ['hk_split', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_equity_change':  # [已审 20261020] hk/company/equity-change：startDate/endDate 按变动日期(不是公告日)，两端包含，跨度 ≤10 年(文档)；公告晚变动日 0~7 天，函数把 start 倒 30 天
-        ['hk_equity_change', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+    'hk_allotment':  # hk/company/allotment：只能逐股(文档+实测)；startDate/endDate 按公告日期、两端包含(实测)，跨度 ≤10 年(文档；实测 4018 天起 403)
+        ['hk_allotment', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_repurchase':  # [已审 20261020] hk/company/repurchase：startDate/endDate 按回购日期(不是申报日)，两端包含，跨度 ≤10 年(文档)；申报晚 1~3 个交易日，函数把 start 倒 30 天
-        ['hk_repurchase', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+    'hk_stock_adj_factor':  # [已审 20261020] 与 hk_stock_daily 同一个接口
+        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_split,hk_dividend,hk_spinoff,hk_allotment'],
 
-    'hk_income':  # [已审 20261020] hk/company/fs：读本地 hk_stock_basic 路由，startDate/endDate 按财报日(不是公告日)，两端包含，跨度 ≤10 年(文档)；公告晚财报日 1~4 个月，函数把 start 倒 366 天；metricsList 单只 ≤128 个(文档)，超过时同一区间分批请求再按财报日合并；原始值
-        ['hk_income', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+    'hk_equity_change':  # hk/company/equity-change：只能逐股(实测)；startDate/endDate 按变动日期(不是公告日)，两端包含，跨度 ≤10 年(文档)
+        ['hk_equity_change', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '', 'hk_split'],
+
+    'hk_income':  # [已审 20261020] hk/company/fs：startDate/endDate 按财报日(不是公告日)，两端包含，跨度 ≤10 年(文档)；metricsList 单只 ≤128 个(文档)
+        ['hk_income', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
     'hk_balance':  # [已审 20261020] 与 hk_income 同一个接口
-        ['hk_balance', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+        ['hk_balance', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_stock_indicator':  # [已审 20261020] hk/company/fundamental：读本地 hk_stock_basic 路由，startDate/endDate 两端包含，跨度 ≤10 年(文档)；metricsList 单只 ≤36 个(文档)，只取 11 个
+    'hk_stock_indicator':  # [已审 20261020] hk/company/fundamental：startDate/endDate 两端包含，跨度 ≤10 年(文档)；metricsList 单只 ≤36 个(文档)
         ['hk_stock_indicator', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
 
-    'hk_dividend':  # [已审 20261020] hk/company/dividend：startDate/endDate 按公告日期，两端包含，跨度 ≤10 年(文档)；录入晚于公告 8 天以上(实测中电 10-12 公告、10-20 未录，上限未知)，函数把 start 倒 366 天
-        ['hk_dividend', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+    'hk_dividend':  # [已审 20261020] hk/company/dividend：只能逐股(文档+实测)；startDate/endDate 按公告日期，两端包含，跨度 ≤10 年(文档)
+        ['hk_dividend', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_mainbz':  # [已审 20261020] hk/company/operation-revenue-constitution：startDate/endDate 按真实期末过滤、两端包含(实测 start=09-30 含 Q3、end=12-31 含 Q4)，但返回的 date 是期末减一天的近似日(12-30)，切段按真实期末归属、不丢不重；跨度 ≤10 年(文档)；公告晚期末 1~4 个月，函数把 start 倒 366 天；报告期名字按本地 hk_income 的年报结账月定
-        ['hk_mainbz', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_income'],
+    'hk_spinoff':  # [已审 20261020] 函数内串两个接口，等价于两行：
+        # hk/company/dividend     ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234']：与 hk_dividend 同一个接口
+        # hk/company/candlestick  ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600']：与 hk_stock_daily 同一个接口
+        ['hk_spinoff', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
+
+    'hk_mainbz':  # [已审 20261020] hk/company/operation-revenue-constitution：startDate/endDate 按真实期末过滤、两端包含(实测 start=09-30 含 Q3、end=12-31 含 Q4)，返回的 date 是 UTC 时间(期末前一天 16:00)；跨度 ≤10 年(文档)
+        ['hk_mainbz', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234', 'hk_income'],
 }
 
 SHARADAR_API_MAP = {
