@@ -1895,10 +1895,23 @@ TUSHARE_API_MAP = {
          ['express_vip', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
          ['express', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
-    'dividend':  # [已审 20261012] 日期参数都是单日时点、无发布日；全市场逐天各查 ann_date 和 imp_ann_date，逐股全部历史，
-        # 都 offset 翻页取全(稳定，越界返回空页)。"股东大会通过"行沿用预案 ann_date 且无 imp_ann_date，按日增量拿不到(无金额无日期)
-        [['dividend', 'none', 'none', 'none', '', 'C', '30'],
-         ['dividend', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
+    # 'dividend':  # [已审 20261012] 日期参数都是单日时点、无发布日；全市场逐天各查 ann_date 和 imp_ann_date，逐股全部历史，
+    #     # 都 offset 翻页取全(稳定，越界返回空页)。"股东大会通过"行沿用预案 ann_date 且无 imp_ann_date，按日增量拿不到(无金额无日期)
+    #     [['dividend', 'none', 'none', 'none', '', 'C', '30'],
+    #      ['dividend', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
+
+    'dividend':  # [已审 20261128] dividend：日期参数都是单日时点、无发布日；全市场逐天查 ex_date(实施行实施公告当天就有，早于除权日)，
+        # 逐股全部历史，都 offset 翻页取全(稳定，越界返回空页)
+        [['cash_dividend', 'none', 'none', 'none', '', 'C', '30'],
+         ['cash_dividend', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
+
+    'split':  # [已审 20261128] 同 dividend
+        [['split', 'none', 'none', 'none', '', 'C', '30'],
+         ['split', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
+
+    'equity_change':  # [已审 20261128] stk_seasoned：start_date/end_date 按 ann_date 过滤、两端包含(实测)
+        [['equity_change', 'none', 'none', '', '', 'Y', '', 'stock_indicator,split'],
+         ['equity_change', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '', 'stock_indicator,split']],
 
     'top_list':
         ['top_list', 'trade_date', 'trade_date', '20050101', '', '', ''],
@@ -2026,8 +2039,11 @@ AKSHARE_API_MAP = {
     'money_flow':
         ['money_flow', 'qt_code', 'table_index', 'stock_basic', '', 'Y', '30'],
 
-    'dividend':
-        ['dividend', 'qt_code', 'table_index', 'stock_basic', '', '', ''],
+    # 'dividend':  # 写原来的 tushare 分红送股表，dividend 已换成 us_dividend 的结构
+    #     ['dividend', 'qt_code', 'table_index', 'stock_basic', '', '', ''],
+
+    'allotment':  # [已审 20261128] stock_pg_em：api 无任何参数，单次返回全部历史(文档)
+        ['allotment', 'none', 'none', 'none', '', 'C', '', 'trade_calendar'],
 
     'new_share':
         ['new_share', 'qt_code', 'table_index', 'stock_basic', '', 'Y', ''],

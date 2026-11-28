@@ -542,8 +542,23 @@ TABLE_MASTERS = {
     'disclosure_date':
         ['disclosure_date', '上市公司财报披露计划', 'report', 'E', 'q', '', '', ''],
 
-    'dividend':  # New, 分红送股!
-        ['dividend', '分红送股', 'events', 'E', 'd', '', '', ''],
+    # 'dividend':  # New, 分红送股!
+    #     ['dividend', '分红送股', 'events', 'E', 'd', '', '', ''],
+
+    'dividend':
+        ['dividend', 'A股现金分红', 'events', 'E', 'd', '', '', ''],
+
+    'spinoff':  # A 股没有实物分派子公司股票的分拆，只建表
+        ['us_spinoff', 'A股分拆上市', 'events', 'E', 'd', '', '', ''],
+
+    'split':
+        ['split', 'A股拆股合股(送股、转增)', 'events', 'E', 'd', '', '', ''],
+
+    'equity_change':
+        ['us_equity_change', 'A股股本变动', 'events', 'E', 'd', '', '', ''],
+
+    'allotment':
+        ['us_allotment', 'A股配股', 'events', 'E', 'd', '', '', ''],
 
     'top_list':  # New, 龙虎榜交易明细!
         ['top_list', '龙虎榜交易明细', 'events', 'E', 'd', '', '', ''],
@@ -1083,6 +1098,24 @@ TABLE_SCHEMA = {
          'remarks':    ['股票代码', '变动日期', '变动类型(同 us_equity_change)', '这一类变动的股数(增为正，减为负；没有上一行时为空)',
                         '当天全部变动之后的总股本', '当天全部变动之后的 H 股股本'],
          'prime_keys': [0, 1, 2]},
+
+    'dividend':  # 与 us_dividend 相同，多 tushare 的四列
+        {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'currency', 'ann_date', 'record_date', 'pay_date',
+                        'cash_div', 'plan_ann_date', 'base_date', 'base_share'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'varchar(6)', 'date', 'date', 'date',
+                        'double', 'date', 'date', 'double'],
+         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日(实施公告日)', '股权登记日', '派息日',
+                        '每股分红（税后，同日多笔合计）', '预案公告日', '基准日', '基准股本（股）'],
+         'prime_keys': [0, 1]},
+
+    'split':  # 与 us_split 相同，多 tushare 的四列
+        {'columns':    ['ts_code', 'ex_date', 'numerator', 'denominator', 'ann_date',
+                        'div_listdate', 'plan_ann_date', 'base_date', 'base_share'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'date',
+                        'date', 'date', 'date', 'double'],
+         'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '公告日(实施公告日)',
+                        '红股上市日', '预案公告日', '基准日', '基准股本（股）'],
+         'prime_keys': [0, 1]},
 
     'hk_income':  # 港股：us_income 的列(理杏仁能对上的科目填进去) + 理杏仁 ps.* 其余科目(列名 ps_代码)
         {'columns':    ["ts_code", "end_date", "period", "period_end", "filing_date", "fiscal_year", "currency", "revenue", "oper_cost", "gross_profit", "rd_exp", "sga_expense", "operating_expense", "cost_and_expense", "interest_income", "interest_expense", "da", "ebitda", "ebit", "operating_income", "other_income", "total_profit", "income_tax", "continued_net_profit", "n_income_attr_p", "basic_eps", "diluted_eps", "shares_out", "shares_out_dil", "admin_exp", "sell_exp", "other_expenses", "net_interest_income", "non_oper_income_ex_int", "discontinued_net_profit", "other_adj_net_income", "net_income_deductions", "bottom_line_net_income", "ps_oi", "ps_ii", "ps_faci", "ps_or", "ps_ie", "ps_face", "ps_fe", "ps_nfceg", "ps_sbcc", "ps_iifaajv", "ps_iifa", "ps_iifjv", "ps_ivi", "ps_ciofv", "ps_fvcoip", "ps_ailor", "ps_cilor", "ps_ooi", "ps_ooe", "ps_npatshaoehopc", "ps_npatmsh", "ps_adddicwrornci", "ps_nonifrs_op", "ps_nonifrs_opatoehopc", "ps_tci", "ps_tciatshaoehopc", "ps_tciatoshopc", "ps_tciatmsh", "ps_tciatrnci", "ps_natooci", "ps_da", "ps_da_om", "ps_ra", "ps_nfaci", "ps_ep", "ps_tas", "ps_oail", "ps_nfifb", "ps_nfifib", "ps_nfifam", "ps_oic", "ps_ei", "ps_adi", "ps_ir", "ps_iifb", "ps_nbii", "ps_nifaci", "ps_s", "ps_ce", "ps_crcfri", "ps_iiicr", "ps_irrcfri", "ps_phdrfpip", "ps_rie", "ps_faceoio", "ps_ise", "ps_aoripp", "ps_arfri", "ps_iifefici", "ps_nrifefrich", "ps_iefb", "ps_nbie", "ps_niface", "ps_ercfri", "ps_poe", "ps_mpf", "ps_npi", "ps_twuh", "ps_tda", "ps_dtuh", "audit_opinion"],
@@ -1872,18 +1905,18 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]
          },
 
-    'dividend':  # New, 分红送股!
-        {'columns':     ["ts_code", "end_date", "div_proc", "ann_date", "stk_div", "stk_bo_rate", "stk_co_rate",
-                         "cash_div", "cash_div_tax", "record_date", "ex_date", "pay_date", "div_listdate",
-                         "imp_ann_date", "base_date", "base_share"],
-         'dtypes':      ["varchar(14)", "date", "varchar(14)", "date", "float", "float", "float",
-                         "float", "float", "date", "date", "date", "date",
-                         "date", "date", "float"],
-         'remarks':     ["证券代码", "分红年度", "实施进度", "预案公告日", "每股送转", "每股送股比例", "每股转增比例",
-                         "每股分红（税后）", "每股分红（税前）", "股权登记日", "除权除息日", "派息日", "红股上市日",
-                         "实施公告日", "基准日", "基准股本（万）"],
-         'prime_keys':  [0, 1, 2]
-         },
+    # 'dividend':  # New, 分红送股!
+    #     {'columns':     ["ts_code", "end_date", "div_proc", "ann_date", "stk_div", "stk_bo_rate", "stk_co_rate",
+    #                      "cash_div", "cash_div_tax", "record_date", "ex_date", "pay_date", "div_listdate",
+    #                      "imp_ann_date", "base_date", "base_share"],
+    #      'dtypes':      ["varchar(14)", "date", "varchar(14)", "date", "float", "float", "float",
+    #                      "float", "float", "date", "date", "date", "date",
+    #                      "date", "date", "float"],
+    #      'remarks':     ["证券代码", "分红年度", "实施进度", "预案公告日", "每股送转", "每股送股比例", "每股转增比例",
+    #                      "每股分红（税后）", "每股分红（税前）", "股权登记日", "除权除息日", "派息日", "红股上市日",
+    #                      "实施公告日", "基准日", "基准股本（万）"],
+    #      'prime_keys':  [0, 1, 2]
+    #      },
 
     'top_list':  # New, 龙虎榜交易明细!
         {'columns':     ["ts_code", "trade_date", "name", "close", "pct_change", "turnover_rate", "amount", "l_sell",

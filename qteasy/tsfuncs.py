@@ -9,6 +9,7 @@
 # ======================================
 
 import time
+import warnings
 
 import pandas as pd
 import tushare as ts
@@ -21,6 +22,7 @@ from qteasy.utilfuncs import (
     list_to_str_format,
     retry,
     prev_market_trade_day,
+    next_market_trade_day,
 )
 
 ERRORS_TO_CHECK_ON_RETRY = Exception
@@ -2552,6 +2554,169 @@ def dividend(ts_code: str = None,
     logger_core.info(f'Downloaded {len(res)} rows from tushare: dividend with ts_code={ts_code}, '
                      f'ann_date={ann_date}, record_date={record_date}, ex_date={ex_date}, imp_ann_date={imp_ann_date}')
     return res
+
+
+def _implemented(ts_code: str, start: str, end: str, column: str) -> pd.DataFrame:
+    """dividend 实施行里 column > 0 的，一个除权除息日一行，同日多笔合计(split、cash_dividend 共用)；
+    公告日取最早的实施公告日，预案公告日取最早的，税后分红相加，其余取第一笔；分红年度不写(同日两笔可分属两个年度)。
+    全市场：[start, end] 逐天按除权除息日查，同一天的实施行一次取全；逐股：全部历史，留除权日在 [start, end] 内的。
+    tushare 常把一次实施记成几行(200 只 2214 个除息日里 46 个，全是重复，没有同日金额不同的)：
+    44 个是同一分红年度的新旧两行，新行 update_flag = 1(文档没写，实测)，只留新行；
+    2 个分红年度不同、都是 0(000908 2026-03-11、603998 2026-01-16)，金额、登记日、派息日都相同的算一笔；然后合计。
+    1500 只 14897 个除息日 flag 之后剩 20 个：金额相同 14 个，11 个复权因子只对得上一笔、3 个核不了；
+    金额不同 6 个，4 个复权因子对得上合计，2 个是数据源的错(002352 2024-11-07、600733 1996-11-22)。"""
+    pro = ts.pro_api()
+    fields = 'ts_code,end_date,ann_date,div_proc,stk_div,cash_div,cash_div_tax,record_date,ex_date,pay_date,div_listdate,' \
+             'imp_ann_date,base_date,base_share,update_flag'
+
+    def pages_of(**kw):   # offset 翻到空页取全(翻页实测稳定，越界返回空页)，偏移按实际返回行数推进
+        pages, offset = [], 0
+        while True:
+            page = guard('dividend', kw, lambda **_: pro.dividend(**kw, fields=fields, offset=offset))
+            if page.empty:
+                return pages
+            pages.append(page)
+            offset += len(page)
+
+    if ts_code:
+        pages = pages_of(ts_code=ts_code)
+    else:
+        pages = [p for day in pd.date_range(pd.to_datetime(start), pd.to_datetime(end)).strftime('%Y%m%d')
+                 for p in pages_of(ex_date=day)]
+    raw = pd.concat(pages, ignore_index=True) if pages else pd.DataFrame()
+    if raw.empty:
+        return raw
+    raw = raw[(raw['div_proc'] == '实施') & (raw[column] > 0) & raw['ex_date'].notna()]
+    newer = raw['update_flag'].astype(str).eq('1')   # 同一分红年度有更新行(update_flag = 1)的，旧行不要
+    raw = raw[newer | ~newer.groupby([raw['ts_code'], raw['end_date']]).transform('any')]
+    raw = raw.assign(ex_date=pd.to_datetime(raw['ex_date']), plan_ann_date=pd.to_datetime(raw['ann_date']),
+                     ann_date=pd.to_datetime(raw['imp_ann_date']), record_date=pd.to_datetime(raw['record_date']),
+                     pay_date=pd.to_datetime(raw['pay_date']), div_listdate=pd.to_datetime(raw['div_listdate']),
+                     base_date=pd.to_datetime(raw['base_date']), base_share=raw['base_share'] * 1e4)
+    if start:
+        raw = raw[raw['ex_date'] >= pd.Timestamp(start)]
+    if end:
+        raw = raw[raw['ex_date'] <= pd.Timestamp(end)]
+    raw = raw.sort_values('ann_date').drop_duplicates(['ts_code', 'ex_date', column, 'record_date', 'pay_date'])
+    return raw.groupby(['ts_code', 'ex_date'], as_index=False) \
+        .agg(**{column: (column, 'sum')}, cash_div=('cash_div', lambda s: s.sum(min_count=1)), ann_date=('ann_date', 'min'),
+             plan_ann_date=('plan_ann_date', 'min'), record_date=('record_date', 'first'), pay_date=('pay_date', 'first'),
+             div_listdate=('div_listdate', 'first'), base_date=('base_date', 'first'), base_share=('base_share', 'first'))
+
+
+def split(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """A 事件表(us_split 的列 + 红股上市日、预案公告日、基准日、基准股本)：送股、转增，即 dividend 实施行的 stk_div(每股送转)，
+    拆后:拆前 = 1 + stk_div : 1。请求、合计见 _implemented。"""
+    raw = _implemented(ts_code, start, end, 'stk_div')
+    if raw.empty:
+        return pd.DataFrame()
+    res = pd.DataFrame({'ts_code': raw['ts_code'], 'ex_date': raw['ex_date'], 'numerator': 1 + raw['stk_div'],
+                        'denominator': 1.0, 'ann_date': raw['ann_date'], 'div_listdate': raw['div_listdate'],
+                        'plan_ann_date': raw['plan_ann_date'], 'base_date': raw['base_date'], 'base_share': raw['base_share']})
+    logger_core.info(f'Downloaded {len(res)} rows from tushare: split with ts_code={ts_code}, start={start}, end={end}')
+    return res
+
+
+def cash_dividend(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """B 事件表(us_dividend 的列 + 税后分红、预案公告日、基准日、基准股本)：dividend 实施行的 cash_div_tax(每股税前，人民币)，
+    一个除权除息日一行。税后是 tushare 按当时的代扣税率算的，2016 年起与税前相同。请求、合计见 _implemented。"""
+    raw = _implemented(ts_code, start, end, 'cash_div_tax')
+    if raw.empty:
+        return pd.DataFrame()
+    res = pd.DataFrame({'ts_code': raw['ts_code'], 'ex_date': raw['ex_date'], 'cash_div_tax': raw['cash_div_tax'],
+                        'currency': 'CNY', 'ann_date': raw['ann_date'], 'record_date': raw['record_date'],
+                        'pay_date': raw['pay_date'], 'cash_div': raw['cash_div'], 'plan_ann_date': raw['plan_ann_date'],
+                        'base_date': raw['base_date'], 'base_share': raw['base_share']})
+    logger_core.info(f'Downloaded {len(res)} rows from tushare: cash_dividend with ts_code={ts_code}, start={start}, end={end}')
+    return res
+
+
+def equity_change(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """D 事件表(与 us_equity_change 同一张表的形式)：每行是本地 stock_indicator 总股本的一次变动，原因按死规则从别的表认，认不出的记校准：
+        拆合股：本地 split 的除权日，上一行 × (比例 − 1)
+        增发：stk_seasoned 实施的记录，深市 new_share_list_dt；沪市 plan_chg_ann_dt 当天或之后的第一个交易日(股本在发行结果公告日变)；
+              那天总股本有变动才认，股数 = fo_vol_act(同日多笔相加)；北交所未核实，不认
+        校准：当天其余的变动(回购注销、激励、行权、转股、吸收合并的注销等，tushare 没有对应的事件表)
+    逐股：从本地这只股票 stock_indicator 的第一天推起，返回变动日在 [start, end] 内的行。
+    全市场：[start, end] 内本地总股本有变动、或本地 split 有除权的股票逐股算；区间超过 30 天报错，整张清单退到逐股行(全量走逐股行)。"""
+    max_days = 30                # 日更专用的区间上限
+    from qteasy import QT_DATA_SOURCE
+    if ts_code:
+        return _equity_rows(ts_code, start, end)
+    if not (start and end) or pd.Timestamp(end) - pd.Timestamp(start) > pd.Timedelta(days=max_days):
+        raise RuntimeError(f'equity_change for the whole market is for daily updates, [{start}, {end}] exceeds {max_days} days')
+    ind = QT_DATA_SOURCE.read_table_data('stock_indicator', start=prev_market_trade_day(start).strftime('%Y-%m-%d'), end=end,
+                                         primary_key_in_index=False)
+    codes = set()
+    if not ind.empty:
+        ind = ind.assign(trade_date=pd.to_datetime(ind['trade_date'])).sort_values(['ts_code', 'trade_date'])
+        moved = ind.groupby('ts_code')['total_share'].diff() != 0
+        codes |= set(ind.loc[moved & (ind['trade_date'] >= pd.Timestamp(start)), 'ts_code'])
+    spl = QT_DATA_SOURCE.read_table_data('split', start=start, end=end, primary_key_in_index=False)
+    if not spl.empty:
+        codes |= set(spl['ts_code'])
+    res = [_equity_rows(code, start, end) for code in sorted(codes)]
+    res = [df for df in res if not df.empty]
+    return pd.concat(res, ignore_index=True) if res else pd.DataFrame()
+
+
+def _equity_rows(ts_code: str, start: str, end: str) -> pd.DataFrame:
+    """一只股票的 equity_change 行(见 equity_change)"""
+    from qteasy import QT_DATA_SOURCE
+    ind = QT_DATA_SOURCE.read_security_data('stock_indicator', shares=ts_code, end=end, primary_key_in_index=False)
+    if ind.empty:
+        return pd.DataFrame()
+    total = (ind.set_index(pd.to_datetime(ind['trade_date']))['total_share'].dropna().sort_index() * 1e4).round()
+    filing = total[total.diff() != 0]
+    spl = QT_DATA_SOURCE.read_security_data('split', shares=ts_code, end=end, primary_key_in_index=False)
+    ratio = ((spl['numerator'] / spl['denominator']).groupby(pd.to_datetime(spl['ex_date'])).prod()
+             if not spl.empty else pd.Series(dtype='float64', index=pd.DatetimeIndex([])))
+    issue = _issue_shares(ts_code)
+    rows, cur = [], float('nan')
+    for day in sorted(set(filing.index) | set(ratio.index)):
+        today = []
+        if day in ratio.index:   # 送转按股取整，零碎股的差额进校准
+            today.append(('拆合股', round(cur * (ratio[day] - 1)) if cur == cur else cur))
+            cur = cur + today[-1][1]
+        if day in filing.index:
+            if day in issue.index:
+                today.append(('增发', issue[day]))
+                cur = cur + issue[day]
+            rest = filing[day] - cur
+            if not abs(rest) < 0.5:   # 没有上一行时为空，照写
+                today.append(('校准', rest))
+            cur = filing[day]
+        rows += [(ts_code, day, kind, shares, cur) for kind, shares in today]
+    res = pd.DataFrame(rows, columns=['ts_code', 'change_date', 'change_type', 'change_shares', 'total_share'])
+    res = res.dropna(subset=['total_share'])
+    if start:
+        res = res[res['change_date'] >= pd.Timestamp(start)]
+    if end:
+        res = res[res['change_date'] <= pd.Timestamp(end)]
+    return res.reset_index(drop=True)
+
+
+def _issue_shares(ts_code: str) -> pd.Series:
+    """stk_seasoned 实施的增发 → 按增发日(见 equity_change)合计的实际发行股数；缺日期或股数的是数据源的脏记录，丢弃并警告。
+    接口按公告日过滤，公告日可晚于增发日，一律查到今天。"""
+    if not ts_code.endswith(('.SZ', '.SH')):
+        return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
+    pro = ts.pro_api()
+    end = pd.Timestamp.today().strftime('%Y%m%d')
+    raw = guard('stk_seasoned', dict(ts_code=ts_code, start='19900101', end=end),
+                lambda ts_code, start, end: pro.stk_seasoned(ts_code=ts_code, start_date=start, end_date=end))
+    if raw.empty:
+        return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
+    raw = raw[raw['cur_stage'] == '实施'].drop_duplicates()
+    field = 'new_share_list_dt' if ts_code.endswith('.SZ') else 'plan_chg_ann_dt'
+    vol = pd.to_numeric(raw['fo_vol_act'], errors='coerce')
+    dirty = raw[field].isna() | vol.isna()
+    if dirty.any():
+        warnings.warn(f'tushare stk_seasoned {ts_code}: dropped {int(dirty.sum())} implemented records without {field} or fo_vol_act')
+    day = pd.to_datetime(raw.loc[~dirty, field])
+    if ts_code.endswith('.SH'):
+        day = day.map(next_market_trade_day)
+    return vol[~dirty].groupby(day).sum()
 
 
 # 'top_inst':  # New, 龙虎榜机构交易明细!

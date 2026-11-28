@@ -10,13 +10,15 @@
 
 
 import re
+import warnings
 from datetime import datetime
 
 import akshare as ak
 import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.utilfuncs import retry
+from qteasy.api_guard import guard
+from qteasy.utilfuncs import retry, next_market_trade_day
 
 ERRORS_TO_CHECK_ON_RETRY = Exception
 
@@ -774,3 +776,35 @@ def realtime_quotes(qt_code):
         'vol': _normalize_numeric_series(_pick_col(data, ['成交量', 'vol', 'volume'])).values,
         'amount': _normalize_numeric_series(_pick_col(data, ['成交额', 'amount'])).values,
     })
+
+
+def allotment(start: str = None, end: str = None) -> pd.DataFrame:
+    """E 事件表(与 us_allotment 同一张表的形式)：东方财富配股(akshare stock_pg_em)，全市场全部历史一次返回，留除权日在 [start, end] 内的。
+    配股比例是"10配3.0"这样的文字(982 条都是"N配M")，ratio = M ÷ N；price 为配股价；shares 为配股数量(实际配售)。
+    接口没有除权日，按死规则算：股权登记日在 2006-05-08(上市公司证券发行管理办法施行)前为登记日后第 1 个交易日，
+    之后为缴款截止日后第 2 个交易日(缴款失败要退款，除权挪到缴款之后)。与 tushare 复权因子跳变日核对：
+    2006 年后 176/176；之前 777/806，22 条因子没跳、7 条跳在别的日子、2 条没有因子，照存。公告日接口没有，留空。
+    比例解析不出、缺登记日或(2006 年后)缺缴款截止日的丢弃并警告。"""
+    raw = guard('stock_pg_em', {}, lambda: ak.stock_pg_em())
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    n_m = raw['配股比例'].astype(str).str.split('配', expand=True)
+    ratio = pd.to_numeric(n_m[1], errors='coerce') / pd.to_numeric(n_m[0], errors='coerce')
+    record = pd.to_datetime(raw['股权登记日'], errors='coerce')
+    pay = pd.to_datetime(raw['缴款截止日期'], errors='coerce')
+    new_rule = record >= pd.Timestamp('2006-05-08')
+    dirty = ~(ratio > 0) | record.isna() | (new_rule & pay.isna())
+    if dirty.any():
+        warnings.warn(f'akshare stock_pg_em: dropped {int(dirty.sum())} records without ratio, record date or payment end date: '
+                      f'{sorted(raw.loc[dirty, "股票代码"].astype(str))[:5]}')
+    after = lambda day, n: day if n == 0 else after(next_market_trade_day(day, nearest_only=False), n - 1)
+    ex_date = [after(p, 2) if new else after(r, 1) for r, p, new in zip(record[~dirty], pay[~dirty], new_rule[~dirty])]
+    res = pd.DataFrame({'ts_code': raw.loc[~dirty, '股票代码'].map(_code_to_ts_code), 'ex_date': pd.to_datetime(ex_date),
+                        'ratio': ratio[~dirty], 'price': raw.loc[~dirty, '配股价'], 'currency': 'CNY', 'ann_date': pd.NaT,
+                        'shares': raw.loc[~dirty, '配股数量'].astype('float64')})
+    if start:
+        res = res[res['ex_date'] >= pd.Timestamp(start)]
+    if end:
+        res = res[res['ex_date'] <= pd.Timestamp(end)]
+    logger_core.info(f'Downloaded {len(res)} rows from akshare: allotment with start={start}, end={end}')
+    return res.reset_index(drop=True)
