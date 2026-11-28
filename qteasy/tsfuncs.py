@@ -16,6 +16,7 @@ import tushare as ts
 
 from qteasy.__init__ import logger_core, QT_CONFIG
 from qteasy.api_guard import guard
+from qteasy.datatables import get_built_in_table_schema
 
 from qteasy.utilfuncs import (
     regulate_date_format,
@@ -128,52 +129,45 @@ def acquire_data(api_name, **kwargs):
             time.sleep(wait)
 
 
-def stock_basic(exchange: str = None, **_):  # C 行附带 start/end，用不上
-    """ 获取基础信息数据，包括股票代码、名称、上市日期、退市日期等
-
-    Parameters
-    ----------
-    optional, 交易所 SSE上交所 SZSE深交所 HKEX港交所(未上线)
-
-    Returns
-    -------
-    pd.DataFrame:
-        column      type    description
-        ts_code     str     TS代码
-        symbol      str     股票代码
-        name        str     股票名称
-        area        str     所在地域
-        industry    str     所属行业
-        fullname    str     股票全称
-        enname      str     英文全称
-        market      str     市场类型 （主板/中小板/创业板/科创板）
-        exchange    str     交易所代码
-        curr_type   str     交易货币
-        list_status str     上市状态： L上市 D退市 P暂停上市
-        list_date   str     上市日期
-        delist_date str     退市日期
-        is_hs       str     是否沪深港通标的，N否 H沪股通 S深股通
-    """
-    is_hs = ''
-    list_status = 'L'
-    if exchange is None:
-        exchange = ''
-    fields = 'ts_code,symbol,name,area,industry,fullname, enname, cnspell, market, exchange, curr_type, list_status, ' \
-             'list_date, delist_date, is_hs'
+def stock_basic(**_):  # C 行附带 start/end，用不上：基本信息只看此刻
+    """A 股基本信息：此刻的股票池和本地上次的样子找不同(sharadarfuncs._diff_rows，同美股、港股)，返回要写回的行。
+    股票池 = tushare stock_basic 上市(L)的股票；退市(D)的另取一次，给上次在跟、此刻退市的代码退市日。
+    tushare 改代码后旧代码整个消失(L、D 里都没有)，历史挂到新代码下，上市日沿用旧代码的(000022 深赤湾A → 001872 招商港口，
+    北交所 839729 → 920729)：有代码这样消失时，新出现的代码逐只查 namechange 全部历史，曾用名里有消失代码在表里的名称的，
+    记为它的相关代码(related)，_diff_rows 再要求上市日相同才接上。"""
+    from qteasy import QT_DATA_SOURCE
+    from qteasy.sharadarfuncs import _diff_rows
+    today = pd.Timestamp.now(tz='Asia/Shanghai')
+    columns = get_built_in_table_schema('stock_basic')[0]
+    stored = QT_DATA_SOURCE.read_table_data('stock_basic', primary_key_in_index=False).reindex(columns=columns)
+    fields = 'ts_code,symbol,name,area,industry,fullname,enname,cnspell,market,exchange,curr_type,list_date,delist_date,is_hs'
     pro = ts.pro_api()
-    pages, offset = [], 0   # offset 翻到空页取全(翻页实测稳定，越界返回空页)，页大小由接口默认，偏移按实际返回行数推进
-    while True:
-        page = guard('stock_basic', dict(exchange=exchange), lambda exchange:
-                     pro.stock_basic(exchange=exchange, list_status=list_status, is_hs=is_hs, fields=fields,
-                                     offset=offset))
-        if page.empty:
-            break
-        pages.append(page)
-        offset += len(page)
-    res = pd.concat(pages, ignore_index=True) if pages else page
-    logger_core.info(f'downloaded {len(res)} rows of data from tushare'
-                     f' table stock_basic with exchange={exchange}, list_status={list_status}'
-                     f'is_hs={is_hs}, fields={fields}')
+
+    def listed(list_status):   # offset 翻到空页取全(翻页实测稳定，越界返回空页)，页大小由接口默认，偏移按实际返回行数推进
+        pages, offset = [], 0
+        while True:
+            page = guard('stock_basic', dict(list_status=list_status), lambda list_status:
+                         pro.stock_basic(list_status=list_status, fields=fields, offset=offset))
+            if page.empty:
+                return pd.concat(pages, ignore_index=True) if pages else page
+            pages.append(page)
+            offset += len(page)
+
+    now = listed('L')
+    raw = pd.concat([now, listed('D')], ignore_index=True)
+    live = stored.loc[stored['end_date'].isna()].set_index('ts_code')['name']
+    lost = [c for c in live.index if c not in set(raw['ts_code'])]
+    related = {}
+    if lost:
+        for n in sorted(set(now['ts_code']) - set(live.index)):
+            names = set(namechange(ts_code=n, start='19900101', end=today.strftime('%Y%m%d'))['name'])
+            related[n] = [c for c in lost if live[c] in names]
+    info = pd.DataFrame({'list_date': pd.to_datetime(raw['list_date']).values,
+                         'delist_date': pd.to_datetime(raw['delist_date']).values,
+                         'related': [related.get(c, []) for c in raw['ts_code']]}, index=raw['ts_code'])
+    attrs = now.drop(columns=['list_date', 'delist_date']).set_index('ts_code')
+    res = _diff_rows(stored, info, attrs, today.normalize().tz_localize(None))
+    logger_core.info(f'{len(res)} rows of stock_basic to write, pool {len(now)} listed from tushare stock_basic')
     return res
 
 

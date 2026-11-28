@@ -100,12 +100,13 @@ class TestDataChannelRegistry(unittest.TestCase):
         ))
         print(' plan:', plan)
         span = {'start': '20210101', 'end': '20210321'}   # C 行附带区间
-        self.assertEqual(plan, [{'exchange': ex, **span} for ex in ('SSE', 'SZSE', 'BSE')])
+        self.assertEqual(plan, [span])
 
     def test_normalize_table_frame_stock_basic(self):
         print('\n[TestDataChannelRegistry] check normalize_table_frame for stock_basic')
         raw = pd.DataFrame({
             'ts_code': ['000001.SZ'],
+            'start_date': ['1991-04-03'],
             'symbol': ['000001'],
             'name': ['平安银行'],
             'extra_col': [123],
@@ -122,6 +123,7 @@ class TestDataChannelRegistry(unittest.TestCase):
         print('\n[TestDataChannelRegistry] check scrub_table_data behavior')
         raw = pd.DataFrame({
             'ts_code': ['000002.SZ'],
+            'start_date': ['1991-01-29'],
             'symbol': ['000002'],
             'name': ['万科A'],
             'extra_col': [999],

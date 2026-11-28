@@ -1616,8 +1616,13 @@ TUSHARE_API_MAP = {
     # 'us_trade_calendar':  # tsfuncs
     #     ['us_tradecal', 'none', 'none', 'none', '', 'C', '6000'],
 
-    'stock_basic':  # [已审 20261012] 按交易所，无日期参数，offset 翻页取全(稳定，越界返回空页)
-        ['stock_basic', 'exchange', 'list', 'SSE,SZSE,BSE', '', 'C', '', ],
+    # 'stock_basic':  # [已审 20261012] 按交易所，无日期参数，offset 翻页取全(稳定，越界返回空页)
+    #     ['stock_basic', 'exchange', 'list', 'SSE,SZSE,BSE', '', 'C', '', ],
+
+    'stock_basic':  # [已审 20261128] 函数内串两个接口，等价于两行：
+        # stock_basic  ['list_status', 'list', 'L,D', '', 'C', '']：无日期参数，offset 翻页取全(稳定，越界返回空页)
+        # namechange   ['ts_code', 'list', '', '', 'Y', '']：start_date/end_date 按 ann_date 过滤、两端包含(实测)
+        ['stock_basic', 'none', 'none', 'none', '', 'C', ''],
 
     # 'hk_stock_basic':  # tsfuncs
     #     ['hk_stock_basic', 'none', 'none', 'none', '', '', ''],
@@ -1979,8 +1984,8 @@ AKSHARE_API_MAP = {
     'trade_calendar':
         ['trade_cal', 'exchange', 'list', 'SSE,SZSE,CFFEX,SHFE,CZCE,DCE,INE', '', '', ''],
 
-    'stock_basic':
-        ['stock_basic', 'exchange', 'list', 'SSE,SZSE,BSE', '', '', ''],
+    # 'stock_basic':  # 单行结构，stock_basic 已改成多行(tsfuncs.stock_basic)
+    #     ['stock_basic', 'exchange', 'list', 'SSE,SZSE,BSE', '', '', ''],
 
     'index_basic':
         ['index_basic', 'exchange', 'list', 'ALL,SSE,SZSE', '', '', ''],

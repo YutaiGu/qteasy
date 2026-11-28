@@ -671,17 +671,17 @@ TABLE_SCHEMA = {
          'prime_keys': [0]
          },
 
-    'stock_basic':  # 股票基本信息表
-        {'columns':    ['ts_code', 'symbol', 'name', 'area', 'industry', 'fullname',
-                        'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'list_status',
-                        'list_date', 'delist_date', 'is_hs'],
-         'dtypes':     ['varchar(9)', 'varchar(6)', 'varchar(20)', 'varchar(10)', 'varchar(10)', 'text',
-                        'text', 'varchar(40)', 'varchar(6)', 'varchar(6)', 'varchar(6)', 'varchar(4)',
-                        'date', 'date', 'varchar(2)'],
-         'remarks':    ['证券代码', '股票代码', '股票名称', '地域', '所属行业', '股票全称',
-                        '英文全称', '拼音缩写', '市场类型', '交易所代码', '交易货币', '上市状态',
-                        '上市日期', '退市日期', '是否沪深港通'],
-         'prime_keys': [0]
+    'stock_basic':  # A 股基本信息表：us_stock_basic 的结构(一行 = 一只证券用某个代码的一段时间，tsfuncs.stock_basic) + tushare 的字段
+        {'columns':    ['ts_code', 'start_date', 'end_date', 'symbol', 'name', 'area', 'industry', 'fullname',
+                        'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'is_hs', 'list_date', 'cur_code', 'src_error'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(6)', 'varchar(20)', 'varchar(10)', 'varchar(10)', 'text',
+                        'text', 'varchar(40)', 'varchar(6)', 'varchar(6)', 'varchar(6)', 'varchar(2)', 'date', 'varchar(20)',
+                        'varchar(1)'],
+         'remarks':    ['证券代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '股票代码', '股票名称', '地域', '所属行业',
+                        '股票全称', '英文全称', '拼音缩写', '市场类型', '交易所代码', '交易货币', '是否沪深港通',
+                        '上市日期(改代码后 tushare 沿用旧代码的)', '现代码(同一只证券各行相同)',
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
+         'prime_keys': [0, 1]
          },
 
     'hk_stock_basic':  # 港股基本信息表：us_stock_basic 的结构(一行 = 一只证券用某个代码的一段时间) + cnname + 理杏仁 hk/company 的字段
