@@ -131,7 +131,7 @@ def acquire_data(api_name, **kwargs):
 
 def stock_basic(**_):  # C 行附带 start/end，用不上：基本信息只看此刻
     """A 股基本信息：此刻的股票池和本地上次的样子找不同(sharadarfuncs._diff_rows，同美股、港股)，返回要写回的行。
-    股票池 = tushare stock_basic 上市(L)的股票；退市(D)的另取一次，给上次在跟、此刻退市的代码退市日。
+    股票池 = tushare stock_basic 上市(L)的股票；退市(D)的另取一次，给上次在池、此刻退市的代码退市日。
     tushare 改代码后旧代码整个消失(L、D 里都没有)，历史挂到新代码下，上市日沿用旧代码的(000022 深赤湾A → 001872 招商港口，
     北交所 839729 → 920729)：有代码这样消失时，新出现的代码逐只查 namechange 全部历史，曾用名里有消失代码在表里的名称的，
     记为它的相关代码(related)，_diff_rows 再要求上市日相同才接上。"""
@@ -1315,6 +1315,14 @@ def _ratios_of_day(api: str, trade_date: str) -> pd.DataFrame:
     return _adj_ratios(pd.concat([before, today, *extra], ignore_index=True), since=trade_date)
 
 
+def _prev_day_or_start(start: str) -> str:
+    """start 的上一交易日；本地交易日历里找不到(早于日历)就从 start 起，start 当天没有比率，同刚上市的"""
+    try:
+        return prev_market_trade_day(start).strftime('%Y%m%d')
+    except KeyError:
+        return start
+
+
 def adj_factors(ts_code=None,
                 trade_date=None,
                 start=None,
@@ -1326,7 +1334,7 @@ def adj_factors(ts_code=None,
         res = _ratios_of_day('adj_factor', trade_date)
     else:
         pro = ts.pro_api()
-        frm = prev_market_trade_day(start).strftime('%Y%m%d') if start else None
+        frm = _prev_day_or_start(start) if start else None
         raw = guard('adj_factor', dict(ts_code=ts_code, trade_date=trade_date, start=frm, end=end),
                     lambda ts_code, trade_date, start, end:
                     pro.adj_factor(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
@@ -1345,7 +1353,7 @@ def fund_adj(ts_code=None,
         res = _ratios_of_day('fund_adj', trade_date)
     else:
         pro = ts.pro_api()
-        frm = prev_market_trade_day(start).strftime('%Y%m%d') if start else None
+        frm = _prev_day_or_start(start) if start else None
         raw = guard('fund_adj', dict(ts_code=ts_code, trade_date=trade_date, start=frm, end=end),
                     lambda ts_code, trade_date, start, end:
                     pro.fund_adj(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))

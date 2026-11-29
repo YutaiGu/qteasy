@@ -181,11 +181,11 @@ def _shr_securities(codes: list) -> pd.DataFrame:
 
 def us_basic_rows(snapshot: pd.DataFrame) -> pd.DataFrame:
     """us_stock_basic 要写回的行：本地上次的样子和此刻找不同(_diff_rows)，中间发生过什么不管。snapshot：此刻的股票池
-    (本库代码 + 属性列)。tickers 只查有变化嫌疑的代码：上次在跟、此刻不在股票池的，和股票池里新出现的。"""
+    (本库代码 + 属性列)。tickers 只查有变化嫌疑的代码：上次在池、此刻不在的，和股票池里新出现的、锁住后回来的。"""
     from qteasy import QT_DATA_SOURCE
     columns = get_built_in_table_schema('us_stock_basic')[0]
     stored = QT_DATA_SOURCE.read_table_data('us_stock_basic', primary_key_in_index=False).reindex(columns=columns)
-    live, pool = set(stored.loc[stored['end_date'].isna(), 'ts_code']), set(snapshot['ts_code'])
+    live, pool = set(stored.loc[stored['end_date'].isna() & (stored['in_pool'] == 'Y'), 'ts_code']), set(snapshot['ts_code'])
     asked = sorted((live - pool) | (pool - live))
     info = _shr_securities(asked) if asked else pd.DataFrame(columns=['list_date', 'delist_date', 'related'])
     point = pd.Timestamp.now(tz=_US_TZ).normalize().tz_localize(None)
@@ -204,25 +204,35 @@ def _diff_rows(stored: pd.DataFrame, info: pd.DataFrame, attrs: pd.DataFrame, po
     """上次(stored 的现在的行)和此刻(attrs 是此刻的股票池，info 是数据源查到的此刻状态：list_date、delist_date、related；
     美股是 Sharadar tickers，港股是理杏仁 hk/company，related 为空)找不同，返回要写回的行(改过的和新加的)，列同 stored。
 
-    上次在跟、此刻不在股票池的代码 c：
-      数据源里 c 还是同一只(上市日相同)：在交易 → 只是掉出股票池，不动；已退市 → 截止到最后交易日，之后不再下载；
-      不是了：在新出现的代码里找相关代码含 c、上市日相同的 n → 从此刻起改成 n(旧行截止到前一天，各行现代码改成 n)；
-      找不到 → 报错(多半是改了代码又掉出了股票池)，手动在表里接上或截止。
+    不在股票池的代码 c(锁住 = in_pool 为 N、全量标记清成 N，不下载，DOWNLOAD_DESIGN #10)：
+      数据源里 c 还是同一只(上市日相同)：已退市 → 截止到最后交易日，之后不再下载；在交易 → 锁住；
+      不是了(锁住的不查，也算)：在新出现的代码里找相关代码含 c、上市日相同的 n → 从此刻起改成 n(旧行截止到前一天，各行现代码改成 n)；
+      找不到 → 锁住，上次在池的记一条警告(多半是改了代码、指数还没跟上新代码)，等新代码进股票池再接上。
+    锁住后回到股票池的解锁，标记还是 N，下次全量。
     还在股票池里、info 里上市日变了的(代码换给了别的证券，如 0001 长实 → 长和)：旧行截止到新上市日前一天，按新出现的代码加一行，
-    记一条警告；美股 info 只查消失的和新出现的，查不到这种。
+    记一条警告；美股 info 只查消失的、新出现的和回来的，查不到在池里一直没动的。
     股票池里新出现、没被认领的代码各加一行，从上市日起(info 里没有的不加)；股票池里的现在的行就地覆盖名称等属性。
-    任何一天一个代码只属于一只证券，违反时报错，不写。
+    新加的行在池、全量标记为空。任何一天一个代码只属于一只证券，违反时报错，不写。
     """
     columns = list(stored.columns)
+    flags = columns[columns.index('in_pool') + 1:]   # 全量标记列：in_pool 之后的都是
     rows = _as_dates(stored).to_dict('records')
     changed = set()
     live = {r['ts_code']: i for i, r in enumerate(rows) if pd.isna(r['end_date'])}
     new = [n for n in attrs.index if n not in live and n in info.index]
     claimed, lost, swapped = set(), [], []
 
+    def lock(i):
+        if rows[i]['in_pool'] != 'N':
+            rows[i].update({'in_pool': 'N', **dict.fromkeys(flags, 'N')})
+            changed.add(i)
+
     for c, i in list(live.items()):
         r = rows[i]
         if c in attrs.index:
+            if r['in_pool'] != 'Y':
+                r['in_pool'] = 'Y'
+                changed.add(i)
             if c in info.index and info.loc[c, 'list_date'] != r['list_date']:
                 r['end_date'] = info.loc[c, 'list_date'] - pd.Timedelta(days=1)
                 changed.add(i)
@@ -233,15 +243,19 @@ def _diff_rows(stored: pd.DataFrame, info: pd.DataFrame, attrs: pd.DataFrame, po
             if pd.notna(info.loc[c, 'delist_date']):
                 r['end_date'] = info.loc[c, 'delist_date']
                 changed.add(i)
+            else:
+                lock(i)
             continue
         to = [n for n in new if n not in claimed and c in info.loc[n, 'related'] and info.loc[n, 'list_date'] == r['list_date']]
         if len(to) != 1:
-            lost.append(c)
+            if r['in_pool'] == 'Y':
+                lost.append(c)
+            lock(i)
             continue
         claimed.add(to[0])
         key = (r['cur_code'], r['list_date'])
         r['end_date'] = point - pd.Timedelta(days=1)
-        rows.append({**r, 'ts_code': to[0], 'start_date': point, 'end_date': None})
+        rows.append({**r, 'ts_code': to[0], 'start_date': point, 'end_date': None, 'in_pool': 'Y', **dict.fromkeys(flags)})
         changed.update([i, len(rows) - 1])
         for j, s in enumerate(rows):
             if (s['cur_code'], s['list_date']) == key:
@@ -251,15 +265,16 @@ def _diff_rows(stored: pd.DataFrame, info: pd.DataFrame, attrs: pd.DataFrame, po
         logger_core.warning(f'basic: {swapped} stayed in the pool but the source now gives another list_date, '
                             f'taken as another security: old rows closed, new rows added')
     if lost:
-        raise RuntimeError(f'basic: {lost} left the pool and the source no longer has them as the same stock, '
-                           f'and no new code claims them (code changed and left the pool?); fix the rows by hand')
+        logger_core.warning(f'basic: {lost} left the pool and the source no longer has them as the same stock, '
+                            f'and no new code claims them (code changed before the index caught up?): locked')
 
     for n in new:
         if n not in claimed:
             own = {c: attrs.loc[n, c] for c in attrs.columns if c in columns and c != 'ts_code'}
             delist = info.loc[n, 'delist_date']
             rows.append({**dict.fromkeys(columns), **own, 'ts_code': n, 'start_date': info.loc[n, 'list_date'],
-                         'end_date': None if pd.isna(delist) else delist, 'cur_code': n, 'list_date': info.loc[n, 'list_date']})
+                         'end_date': None if pd.isna(delist) else delist, 'cur_code': n, 'list_date': info.loc[n, 'list_date'],
+                         'in_pool': 'Y'})
             changed.add(len(rows) - 1)
 
     attr_cols = [c for c in attrs.columns if c in columns and c != 'ts_code']
@@ -296,7 +311,7 @@ def _local_codes():
     """本地 us_stock_basic 的代码：Sharadar 写法 → 本库写法。"""
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
-    codes = {_to_shr_ticker(c): c for c in basic[basic['end_date'].isna()].index.get_level_values('ts_code')}   # 只要现在的行
+    codes = {_to_shr_ticker(c): c for c in basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].index.get_level_values('ts_code')}   # 只要现在的、在池的行
     if not codes:
         raise RuntimeError('filtered by us_stock_basic, which is empty')
     return codes

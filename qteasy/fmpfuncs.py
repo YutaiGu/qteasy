@@ -885,7 +885,7 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
     end_ts = pd.Timestamp(regulate_date_format(end, force_format='date')) + pd.Timedelta(days=1)
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
-    stock_codes = set(basic[basic['end_date'].isna()].index.get_level_values('ts_code'))   # 只要现在的行
+    stock_codes = set(basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].index.get_level_values('ts_code'))   # 只要现在的、在池的行
     if not stock_codes:
         raise RuntimeError('latest-financial-statements is filtered by us_stock_basic, which is empty')
 
@@ -1056,8 +1056,8 @@ def _earnings_calendar(basic_table: str, start: str) -> pd.DataFrame:
         seg_start = seg_end + pd.Timedelta(days=1)
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data(basic_table)
-    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
-        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的、在池的行，主键里只取代码
+        basic = basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].droplevel('start_date')
     stock_codes = set(basic.index)
     if not stock_codes:
         raise RuntimeError(f'earnings calendar is filtered by {basic_table}, which is empty')
@@ -1134,7 +1134,7 @@ def us_dividend_calendar(start: str = None,
                  fmt='%Y-%m-%d')
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data('us_stock_basic')
-    stock_codes = set(basic[basic['end_date'].isna()].index.get_level_values('ts_code'))   # 只要现在的行
+    stock_codes = set(basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].index.get_level_values('ts_code'))   # 只要现在的、在池的行
     if not stock_codes:
         raise RuntimeError('us_dividend_calendar is filtered by us_stock_basic, which is empty')
     return _us_dividend_frame([r for r in data if r.get('symbol') in stock_codes], start, end)  # 先过滤再解析
@@ -1149,8 +1149,8 @@ def _fmp_calendar(endpoint: str, basic_table: str, frame, start: str, end: str) 
                  fmt='%Y-%m-%d')
     from qteasy import QT_DATA_SOURCE
     basic = QT_DATA_SOURCE.read_table_data(basic_table)
-    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
-        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的、在池的行，主键里只取代码
+        basic = basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].droplevel('start_date')
     stock_codes = set(basic.index)
     if not stock_codes:
         raise RuntimeError(f'{endpoint} is filtered by {basic_table}, which is empty')

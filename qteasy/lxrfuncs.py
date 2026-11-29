@@ -150,13 +150,13 @@ def _normalize_stock_basic(constituents: list, companies: list, industries: dict
 
 def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上：基本信息只看此刻
     """港股基本信息：此刻的股票池和本地上次的样子找不同(sharadarfuncs._diff_rows，同美股)，返回要写回的行。
-    股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的照旧在表里、照旧下载，退市才截止。
+    股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的锁住、不再下载(DOWNLOAD_DESIGN #10)，退市才截止。
 
     股票池 = 恒生综合指数当前成分 = 理杏仁 hk/index/constituents 的大型(HSLI)、中型(HSMI)、小型(HSSI)三个分指数之和，
-    三个代码放在同一个请求里(文档：stockCodes ≤100，date=latest)，缺任一指数或成分为空即 raise。股票池和上次在跟的代码查 hk/company(includeDelisted，
+    三个代码放在同一个请求里(文档：stockCodes ≤100，date=latest)，缺任一指数或成分为空即 raise。股票池和上次在池的代码查 hk/company(includeDelisted，
     已退市的也给，带 ipoDate、delistedDate；文档：stockCodes ≤100，按 100 只一批；按 pageIndex 翻到空页)，股票池逐只查
     hk/company/industries 补恒生行业分类(一次返回全部层级)，经 _normalize_stock_basic 转成表结构。
-    理杏仁一个代码只给现在这家、没有改代码记录(related 为空)：掉出股票池又不再是同一只(上市日不同)的报错，手动在表里接上或截止。
+    理杏仁一个代码只给现在这家、没有改代码记录(related 为空)：掉出股票池又不再是同一只(上市日不同)的锁住，记警告。
 
     自保：hk/index/constituents 有永久的次数额度，成分每季检讨一次，只在每月 1/7/13/19/25 日(香港时间)取；其他日子不调任何接口，
     返回空。本地表为空时不受日期限制，取一次初始化。
@@ -181,7 +181,7 @@ def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上：
         raise RuntimeError(f'lixingren hk/index/constituents: expected {index_codes} with constituents, got {got}')
     constituents = [c for item in data for c in item['constituents']]
     pool = sorted({c['stockCode'] for c in constituents})
-    codes = sorted(set(pool) | {_to_lxr_code(c) for c in stored.loc[stored['end_date'].isna(), 'ts_code']})
+    codes = sorted(set(pool) | {_to_lxr_code(c) for c in stored.loc[stored['end_date'].isna() & (stored['in_pool'] == 'Y'), 'ts_code']})
     companies = []
     for i in range(0, len(codes), batch):
         page = 0

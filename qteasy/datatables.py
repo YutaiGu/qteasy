@@ -673,28 +673,36 @@ TABLE_SCHEMA = {
 
     'stock_basic':  # A 股基本信息表：us_stock_basic 的结构(一行 = 一只证券用某个代码的一段时间，tsfuncs.stock_basic) + tushare 的字段
         {'columns':    ['ts_code', 'start_date', 'end_date', 'symbol', 'name', 'area', 'industry', 'fullname',
-                        'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'is_hs', 'list_date', 'cur_code', 'src_error'],
+                        'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'is_hs', 'list_date', 'cur_code', 'src_error',
+                        'in_pool', 'stock_daily', 'stock_adj_factor', 'stock_indicator', 'income', 'balance', 'cashflow',
+                        'forecast', 'express', 'disclosure_date', 'report_rc', 'dividend', 'split', 'equity_change'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(6)', 'varchar(20)', 'varchar(10)', 'varchar(10)', 'text',
                         'text', 'varchar(40)', 'varchar(6)', 'varchar(6)', 'varchar(6)', 'varchar(2)', 'date', 'varchar(20)',
-                        'varchar(1)'],
+                        'varchar(1)'] + ['varchar(1)'] * 14,
          'remarks':    ['证券代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '股票代码', '股票名称', '地域', '所属行业',
                         '股票全称', '英文全称', '拼音缩写', '市场类型', '交易所代码', '交易货币', '是否沪深港通',
                         '上市日期(改代码后 tushare 沿用旧代码的)', '现代码(同一只证券各行相同)',
-                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 13,
          'prime_keys': [0, 1]
          },
 
     'hk_stock_basic':  # 港股基本信息表：us_stock_basic 的结构(一行 = 一只证券用某个代码的一段时间) + cnname + 理杏仁 hk/company 的字段
         {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'cnname', 'exchange', 'sector', 'industry', 'sub_industry', 'industry_code',
-                        'country', 'isin', 'cusip', 'list_date', 'shares_per_lot', 'fs_type', 'mutual_markets', 'a_code', 'cur_code', 'src_error'],
+                        'country', 'isin', 'cusip', 'list_date', 'shares_per_lot', 'fs_type', 'mutual_markets', 'a_code', 'cur_code', 'src_error',
+                        'in_pool', 'hk_stock_daily', 'hk_stock_adj_factor', 'hk_stock_indicator', 'hk_split', 'hk_allotment',
+                        'hk_dividend', 'hk_spinoff', 'hk_equity_change', 'hk_income', 'hk_income_fmp', 'hk_balance',
+                        'hk_balance_fmp', 'hk_cashflow', 'hk_mainbz'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(80)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(80)', 'varchar(12)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
-                        'date', 'int', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(1)'],
+                        'date', 'int', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(20)', 'varchar(1)'] + ['varchar(1)'] * 15,
          'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '公司名称(英文)', '公司名称(简体中文)', '交易所',
                         '恒生行业分类一级', '恒生行业分类二级', '恒生行业分类三级', '三级行业代码(如 H702015，前缀即一二级)', '国家', 'ISIN', 'CUSIP',
                         '上市日(理杏仁 ipoDate)', '每手股数', '财报类型(non_financial/bank/security/insurance/reit/other_financial)',
                         '互联互通(ah 等，逗号分隔)', 'A+H 对应的 A 股代码', '现代码(同一只证券各行相同)',
-                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] +
+                       ['全量标记(Y：这一行的代码全量下过，列名 = 表名；两个通道各写一部分列的表，第二个通道用 表名_通道)'] * 14,
          'prime_keys': [0, 1]
          },
 
@@ -746,14 +754,17 @@ TABLE_SCHEMA = {
 
     'us_stock_basic':  # 美股基本信息表：一行 = 一只证券用某个代码的一段时间，只记此刻的状态(sharadarfuncs._diff_rows)
         {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip',
-                        'list_date', 'cur_code', 'src_error'],
+                        'list_date', 'cur_code', 'src_error',
+                        'in_pool', 'us_stock_daily', 'us_stock_adj_factor', 'us_stock_indicator', 'us_split', 'us_dividend',
+                        'us_spinoff', 'us_equity_change', 'us_income', 'us_balance', 'us_cashflow'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
-                        'date', 'varchar(20)', 'varchar(1)'],
+                        'date', 'varchar(20)', 'varchar(1)'] + ['varchar(1)'] * 11,
          'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称', '交易所(NASDAQ/NYSE/AMEX)',
                         '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)',
                         '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
-                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)'],
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 10,
          'prime_keys': [0, 1]
         },
 

@@ -1211,8 +1211,8 @@ def _parse_table_index_args(arg_range: str, symbols: str, allowed_code_suffix: s
     from qteasy import QT_DATA_SOURCE
 
     basic = QT_DATA_SOURCE.read_table_data(arg_range)   # 第 4 列的基础表，非空由 refill 的依赖检查保证
-    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的行，主键里只取代码
-        basic = basic[basic['end_date'].isna()].droplevel('start_date')
+    if 'cur_code' in basic:   # 多行基本信息表(一行 = 一个代码的一段时间)：只要现在的、在池的行，主键里只取代码
+        basic = basic[basic['end_date'].isna() & (basic['in_pool'] == 'Y')].droplevel('start_date')
     all_args = basic.index.to_list()
 
     if symbols is not None:  # assert symbols is a str, 进行第一次筛选
@@ -1506,6 +1506,41 @@ def get_dependent_table(table: str, channel: str, symbols=None) -> list or None:
     elif fill_type == 'table_index':
         dependent_tables.append(spec.arg_rng)
     return dependent_tables or None
+
+
+def full_flag(table: str, channel: str):
+    """ 逐股表的全量标记(DOWNLOAD_DESIGN #10)：(基本信息表, 标记列)。标记列先找 表名_通道(两个通道各写一部分列的表，
+    第二个通道用这个)，再找 表名；这个通道没有逐股行，或逐股行的基本信息表没有这一列时为 None"""
+    from .datatables import get_built_in_table_schema
+    rows = [s for s in get_table_fetch_spec(channel, table) if s.fill_arg_type == 'table_index']
+    if not rows:
+        return None
+    columns = get_built_in_table_schema(rows[0].arg_rng)[0]
+    flags = columns[columns.index('in_pool') + 1:] if 'in_pool' in columns else []
+    column = next((c for c in (f'{table}_{validate_channel(channel)}', table) if c in flags), None)
+    return (rows[0].arg_rng, column) if column else None
+
+
+def unflagged_codes(table: str, channel: str, data_source) -> list:
+    """ 在池、这张表还没全量下过的代码；表没有全量标记时为空"""
+    flag = full_flag(table, channel)
+    if flag is None:
+        return []
+    basic, column = flag
+    rows = data_source.read_table_data(basic, primary_key_in_index=False)
+    return rows.loc[rows['end_date'].isna() & (rows['in_pool'] == 'Y') & (rows[column] != 'Y'), 'ts_code'].tolist()
+
+
+def set_full_flags(table: str, channel: str, codes, data_source) -> None:
+    """ 这些代码现在的行把这张表的全量标记置 Y；表没有全量标记时不做"""
+    flag = full_flag(table, channel)
+    if flag is None:
+        return
+    basic, column = flag
+    rows = data_source.read_table_data(basic, primary_key_in_index=False)
+    rows = rows[rows['end_date'].isna() & rows['ts_code'].isin(set(codes))]
+    if not rows.empty:
+        data_source.update_table_data(basic, rows.assign(**{column: 'Y'}), merge_type='update')
 
 
 @lru_cache(maxsize=4)
