@@ -20,6 +20,7 @@ import pandas as pd
 from qteasy._arg_validators import QT_CONFIG
 from qteasy.__init__ import logger_core
 from qteasy.utilfuncs import regulate_date_format, to_timezone_datetime, get_current_timezone_datetime
+from qteasy import api_guard
 from qteasy.api_guard import guard, cached_request
 
 _FMP_BASE = 'https://financialmodelingprep.com/stable'
@@ -193,20 +194,23 @@ def us_trade_calendar(start: str = None,
     return list(pd.to_datetime(cal.loc[cal['is_open'] == 1, 'cal_date'])[::-1])
 
 
-def us_stock_basic(exchange: str = 'ALL', **_) -> pd.DataFrame:  # C 行附带 start/end，用不上：基本信息只看此刻
+def us_stock_basic(exchange: str = 'ALL', start: str = None, end: str = None, **_) -> pd.DataFrame:
     """美股基本信息：此刻的股票池(_us_pool) 和本地上次的样子找不同(sharadarfuncs.us_basic_rows)，返回要写回的行。
-    股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的照旧在表里、照旧下载，退市才截止。"""
-    from qteasy.sharadarfuncs import us_basic_rows
-    return us_basic_rows(_us_pool(exchange))
+    股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的锁住、不再下载(DOWNLOAD_DESIGN #10)，退市才截止。
+    start/end(C 行附带)只用来查这段时间的改代码(sharadarfuncs.us_renames)；声明全量(api_guard.is_full)时不查：全时间段的改名太长，basic 只记当下，不追溯。"""
+    from qteasy.sharadarfuncs import us_basic_rows, us_renames
+    return us_basic_rows(_us_pool(exchange, us_renames(None if api_guard.is_full() else start, end)))
 
 
-def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
+def _us_pool(exchange: str = 'ALL', renames: dict = None) -> pd.DataFrame:
     """美股股票池：(VONE 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
 
     VONE(Vanguard Russell 1000 ETF)跟踪 Russell 1000(美国公司，按市值取前约 1000 只，无盈利等偏好)；持仓与
     screener(NASDAQ、NYSE、AMEX、CBOE 四个交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
     名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
     同一代码有多行时(正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
+    VONE 持仓约一个月才更新，改了名的还是旧代码：交叉前按 renames(旧代码 → 新代码，可能改过几次)换成新代码；
+    screener 里还有的代码不换(旧代码被别的公司接着用了)。
     exchange 为 ALL / 空时不过滤，否则只返回该交易所的股票。
     """
     columns = ['ts_code', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip']
@@ -226,8 +230,16 @@ def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
     screener = pd.DataFrame(rows)
     if holdings.empty or screener.empty:
         raise ValueError('etf/holdings(VONE) or company-screener returned no data')
-
     screener = screener.drop_duplicates('symbol').set_index('symbol')
+
+    def current(code):
+        seen = set()
+        while code not in screener.index and code in (renames or {}) and code not in seen:
+            seen.add(code)
+            code = renames[code]
+        return code
+    holdings['asset'] = holdings['asset'].map(current)
+
     index_codes = screener.index.intersection(holdings['asset'].dropna().unique())
     foreign = screener.index[(screener['country'].fillna('US') != 'US') & (screener['marketCap'] >= foreign_min_cap)]
     info = screener.loc[index_codes.union(foreign)]
@@ -905,7 +917,6 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
 
 def _us_latest_statements(table: str, start: str, end: str) -> pd.DataFrame:
     """对最近有新财报的每只股票，用 table 的逐股行下载并合并返回；复用下载器的并行下载"""
-    from qteasy import api_guard
     from qteasy.data_channels import fetch_batched_table_data, route_table_specs
     codes = _us_latest_statement_codes(start, end)
     if not codes:
@@ -1126,6 +1137,8 @@ def us_dividend_calendar(start: str = None,
     代码；股票表为空时报错。接口单次最多 4000 条、日期范围最多 90 天
     (map 第 7 列分段)；截断时会混入区间外的记录，取全后在这里筛掉。
     """
+    if api_guard.is_full():   # 6 天一段，全历史约 3400 次请求，逐股快得多：报错，整张清单退到逐股行
+        raise RuntimeError('dividends-calendar is for daily updates, a full download goes per stock')
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
     data = guard('dividends-calendar', dict(start=start, end=end),
@@ -1168,6 +1181,8 @@ def hk_dividend(ts_code: str = None, start: str = None, end: str = None) -> pd.D
 
 
 def hk_dividend_calendar(start: str = None, end: str = None) -> pd.DataFrame:
+    if api_guard.is_full():   # 6 天一段，全历史约 3400 次请求，逐股快得多：报错，整张清单退到逐股行
+        raise RuntimeError('dividends-calendar is for daily updates, a full download goes per stock')
     return _fmp_calendar('dividends-calendar', 'hk_stock_basic', lambda d, a, b: _us_dividend_frame(d, a, b, 'hk_stock_daily', 'HKD'), start, end)
 
 

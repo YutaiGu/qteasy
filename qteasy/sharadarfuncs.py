@@ -179,6 +179,30 @@ def _shr_securities(codes: list) -> pd.DataFrame:
                         index=raw['ticker'].map(_from_shr_ticker).values)
 
 
+def us_renames(start: str = None, end: str = None) -> dict:
+    """旧代码 → 新代码，给 VONE 持仓换代码用(持仓约一个月才更新，改了名的还是旧代码)：本地 us_stock_basic 已接上的
+    (旧代码没被别的证券接着用)，加上 actions 在 [start, end] 内的改代码(tickerchangefrom：ticker 新、contraticker 旧)；
+    同一旧代码改过几次(代码被重用)，最近的一次为准。"""
+    from qteasy import QT_DATA_SOURCE
+    stored = QT_DATA_SOURCE.read_table_data('us_stock_basic', primary_key_in_index=False)
+    renames = {}
+    if not stored.empty:
+        live = set(stored.loc[stored['end_date'].isna(), 'ts_code'])
+        old = stored[stored['end_date'].notna() & (stored['ts_code'] != stored['cur_code']) & ~stored['ts_code'].isin(live)]
+        renames = dict(zip(old['ts_code'], old['cur_code']))
+    if start:
+        if not end:
+            raise ValueError('end is required')
+        raw = guard('actions', dict(start=regulate_date_format(start, force_format='date'),
+                                    end=regulate_date_format(end, force_format='date')),
+                    lambda start, end: _shr_get('actions', action='tickerchangefrom', **{'from': start, 'to': end}),
+                    fmt='%Y-%m-%d')
+        raw = _frame(raw, {'date': 'date', 'ticker': 'str', 'contraticker': 'str'}).dropna(subset=['ticker', 'contraticker'])
+        raw = raw.sort_values('date', kind='stable')   # 同一旧代码改过几次(代码被重用)：最近的一次为准
+        renames.update(zip(raw['contraticker'].map(_from_shr_ticker), raw['ticker'].map(_from_shr_ticker)))
+    return renames
+
+
 def us_basic_rows(snapshot: pd.DataFrame) -> pd.DataFrame:
     """us_stock_basic 要写回的行：本地上次的样子和此刻找不同(_diff_rows)，中间发生过什么不管。snapshot：此刻的股票池
     (本库代码 + 属性列)。tickers 只查有变化嫌疑的代码：上次在池、此刻不在的，和股票池里新出现的、锁住后回来的。"""

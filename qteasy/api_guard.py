@@ -53,6 +53,18 @@ def set_cache(on: bool):
     _cache['on'] = bool(on)
 
 
+_full = {'on': False}
+
+
+def set_full(on: bool):
+    """refill 开始时设置这次是不是声明的全量(refill 的 full 参数)：refill 的参数传不到下载函数，路由、下载函数要区分时用 is_full() 读"""
+    _full['on'] = bool(on)
+
+
+def is_full() -> bool:
+    return _full['on']
+
+
 def clear_cache():
     """整次下载结束时清空"""
     with _cache_lock:

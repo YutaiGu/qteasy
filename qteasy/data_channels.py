@@ -1532,13 +1532,13 @@ def unflagged_codes(table: str, channel: str, data_source) -> list:
 
 
 def set_full_flags(table: str, channel: str, codes, data_source) -> None:
-    """ 这些代码现在的行把这张表的全量标记置 Y；表没有全量标记时不做"""
+    """ 这些代码现在的行把这张表的全量标记置 Y，codes 为 None 时是全部在池的；表没有全量标记时不做"""
     flag = full_flag(table, channel)
     if flag is None:
         return
     basic, column = flag
     rows = data_source.read_table_data(basic, primary_key_in_index=False)
-    rows = rows[rows['end_date'].isna() & rows['ts_code'].isin(set(codes))]
+    rows = rows[rows['end_date'].isna() & (rows['in_pool'] == 'Y' if codes is None else rows['ts_code'].isin(set(codes)))]
     if not rows.empty:
         data_source.update_table_data(basic, rows.assign(**{column: 'Y'}), merge_type='update')
 
@@ -2217,7 +2217,11 @@ FMP_API_MAP = {
     'trade_calendar':  # [已审 20261012] holidays-by-exchange(NYSE)：from 不含当日，函数前推一天；函数忽略 refill 区间，固定拉全段休市日再算日历
         ['us_trade_calendar', 'none', 'none', '', '', 'Y', ''],
 
-    'us_stock_basic':  # [已审 20261012] etf/holdings：api 只认 symbol，自保；company-screener 按 page 翻到空页
+    'us_stock_basic':  # [已审 20261129] 函数内串四个接口，等价于四行：
+        # etf/holdings(VONE)      ['symbol', 'list', 'VONE', '', 'C', '']：api 只认 symbol，自保
+        # company-screener        ['exchange', 'list', 'NASDAQ,NYSE,AMEX,CBOE', '', 'C', '']：按 page 翻到空页
+        # Sharadar tickers        ['ticker', 'list', '', '', 'C', '']：一次 ≤30 只、逗号连接 ≤200 字符(超出返回 400)，每只 ≤5 行，自保
+        # Sharadar actions        ['none', 'none', '', '', 'Y', '']：只取 tickerchangefrom，同 us_split 的接口；声明全量不查
         ['us_stock_basic', 'exchange', 'list', 'ALL', '', 'C', ''],
 
   # 停用，改由理杏仁下载(LIXINGREN_API_MAP)。

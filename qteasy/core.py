@@ -647,7 +647,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                        symbols=None, start_date=None, end_date=None, list_arg_filter=None, reversed_par_seq=False,
                        parallel=True, process_count=None, chunk_size=100, download_batch_size=0,
                        download_batch_interval=0, merge_type='update', log=False,
-                       raise_on_error=True, cache=False, full_unflagged=False) -> None:
+                       raise_on_error=True, cache=False, full=False) -> None:
     """ 从网络数据提供商的API通道批量下载数据，清洗后填充数据到本地数据源中
 
     Parameters
@@ -723,9 +723,10 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
     cache: Bool, Default False
         这次下载的请求是否走内存缓存(api_guard.set_cache)：几张表要同一份数据时都打开，第一张真发请求，后面的直接取；
         关着的表不查也不存。缓存不会自己清，整次下载结束时调用 api_guard.clear_cache()。
-    full_unflagged: Bool, Default False
-        未传 symbols 时，表的全量标记(DOWNLOAD_DESIGN #10)不是 Y 的在池代码先逐股全量，再照常下载。
-        不论这个参数，逐股行不传 start_date 下载成功，下过的代码都置 Y。
+    full: Bool, Default False
+        声明这次是全量(DOWNLOAD_DESIGN #10)：下载照常，成功后下过的代码置 Y(全市场行为全部在池的代码)；
+        全市场函数全量明显慢于逐股的，读到全量就报错，整张清单退到逐股行。
+        整次下载都能读到(api_guard.is_full)。日更前给没标记的代码补全量由调用方做(unflagged_codes 取代码，再声明全量下载)。
 
     Returns
     -------
@@ -742,6 +743,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
     from qteasy import api_guard
     api_guard.reset()
     api_guard.set_cache(cache)
+    api_guard.set_full(full)
 
     # 0, 输入数据检查
 
@@ -838,7 +840,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
 
     # 2, 循环下载数据表
     from .data_channels import parse_data_fetch_args, fetch_batched_table_data, route_table_specs, \
-        channel_supports_table, unflagged_codes, set_full_flags
+        channel_supports_table, set_full_flags
 
     table_filled = 0
     total_rows_written = 0
@@ -855,15 +857,6 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
         for dependent in get_dependent_table(table, channel=channel, symbols=table_symbols) or []:
             if data_source.get_table_info(dependent, print_info=False)['pk_max1'] in (None, 'N/A'):   # 不存在或空表
                 raise RuntimeError(f'<{table}> depends on <{dependent}>, which is empty, please refill it first')
-        # 2.1.1, 全量标记不是 Y 的在池代码先逐股全量(DOWNLOAD_DESIGN #10)
-        unflagged = unflagged_codes(table, channel, data_source) if full_unflagged and table_symbols is None else []
-        if unflagged:
-            print(f'<{table}> {len(unflagged)} code(s) not fully downloaded yet, full download first')
-            refill_data_source(table, channel=channel, data_source=data_source, refill_dependent_tables=False,
-                               symbols=unflagged, end_date=end_date, reversed_par_seq=reversed_par_seq,
-                               parallel=parallel, process_count=process_count, chunk_size=chunk_size,
-                               download_batch_size=download_batch_size, download_batch_interval=download_batch_interval,
-                               merge_type=merge_type, log=log, raise_on_error=raise_on_error, cache=cache)
 
         for spec_idx, spec in enumerate(specs):
             is_last_spec = spec_idx == len(specs) - 1
@@ -941,8 +934,9 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                     pbar.set_description(f'<{table}> {total_written} wrn{interruption_error_string}')
                     pbar.update()
                     total_rows_written += total_written
-            if start_date is None and spec.fill_arg_type == 'table_index':   # 逐股全量成功：下过的代码置 Y
-                set_full_flags(table, channel, {kw[spec.fill_arg_name] for kw in arg_list}, data_source)
+            if full:   # 全量下载成功：下过的代码置 Y，全市场行为全部在池的代码
+                codes = {kw[spec.fill_arg_name] for kw in arg_list} if spec.fill_arg_type == 'table_index' else None
+                set_full_flags(table, channel, codes, data_source)
             break  # 这一行下载成功
 
         table_filled += 1
