@@ -1643,7 +1643,7 @@ class DataSource:
                            ) -> pd.DataFrame:
         """ 按证券读：参数同 read_table_data，shares 里每只证券用过的各个代码按基本信息表(多行结构，见
         DOWNLOAD_DESIGN #9)拼起来。别的证券用这个代码的时段不要；同一天几个代码都有(数据源把旧代码时期的也放在
-        新代码下)，只取那天正在用的代码的行。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
+        新代码下)，只取那天正在用的代码的行；已退市的到退市日为止。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
         供按代码分组、不写回的调用方用。表是基本信息表、不按代码读、或对应的基本信息表不是多行结构时，同 read_table_data。
         """
         basic = self._security_basic(table)
@@ -1661,6 +1661,9 @@ class DataSource:
             if df.empty:
                 continue
             day = pd.to_datetime(df[time]).dt.normalize()
+            ends = [b for _, b in list(segments.values())[-1][0]]   # 最后用的代码各段都截止了 = 已退市，退市日之后的不要
+            if all(pd.notna(b) for b in ends):
+                df, day = df[day <= max(ends)], day[day <= max(ends)]
             own = pd.Series(False, index=df.index)
             others = pd.Series(False, index=df.index)
             for code, (mine, theirs) in segments.items():
