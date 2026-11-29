@@ -204,7 +204,7 @@ def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
     """美股股票池：(VONE 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
 
     VONE(Vanguard Russell 1000 ETF)跟踪 Russell 1000(美国公司，按市值取前约 1000 只，无盈利等偏好)；持仓与
-    screener(三大交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
+    screener(NASDAQ、NYSE、AMEX、CBOE 四个交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
     名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
     同一代码有多行时(正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
     exchange 为 ALL / 空时不过滤，否则只返回该交易所的股票。
@@ -217,7 +217,7 @@ def _us_pool(exchange: str = 'ALL') -> pd.DataFrame:
     rows, page = [], 0
     while True:  # company-screener 按 page 翻到空页，页大小由接口默认
         data = guard('company-screener', dict(), lambda:
-                     _fmp_get('company-screener', exchange='NASDAQ,NYSE,AMEX', isEtf='false', isFund='false',
+                     _fmp_get('company-screener', exchange='NASDAQ,NYSE,AMEX,CBOE', isEtf='false', isFund='false',
                               isActivelyTrading='true', includeAllShareClasses='true', page=page))
         if not data:
             break

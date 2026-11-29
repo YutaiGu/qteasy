@@ -760,7 +760,7 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
                         'date', 'varchar(20)', 'varchar(1)'] + ['varchar(1)'] * 11,
-         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称', '交易所(NASDAQ/NYSE/AMEX)',
+         'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称', '交易所(NASDAQ/NYSE/AMEX/CBOE)',
                         '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)',
                         '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
