@@ -1892,17 +1892,17 @@ TUSHARE_API_MAP = {
          '', 'Y', ''],
 
     'income':  # [已审 20261012] income_vip(5000 积分)全市场：逐天按 f_ann_date(实际发布日)时点请求，翻页不稳定、无文档，实测上限 9000 行
-        [['income_vip', 'none', 'none', 'none', '', 'C', '366'],
+        [['income_vip', 'none', 'none', 'none', '', 'C', '90'],
          ['income_vip', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
          ['income', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
     'balance':  # [已审 20261012] balancesheet_vip：同 income，实测上限 7000 行
-        [['balance_vip', 'none', 'none', 'none', '', 'C', '366'],
+        [['balance_vip', 'none', 'none', 'none', '', 'C', '90'],
          ['balance_vip', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
          ['balance', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
     'cashflow':  # [已审 20261012] cashflow_vip：同 income，实测上限 6400 行
-        [['cashflow_vip', 'none', 'none', 'none', '', 'C', '366'],
+        [['cashflow_vip', 'none', 'none', 'none', '', 'C', '90'],
          ['cashflow_vip', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
          ['cashflow', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
@@ -1922,8 +1922,9 @@ TUSHARE_API_MAP = {
     'fina_mainbz':
         ['fina_mainbz', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
 
-    'report_rc':  # [已审 20261012] start/end 按 report_date 过滤
-        [['report_rc', 'none', 'none', 'none', '', 'Y', '30'],
+    'report_rc':  # [已审 20261129] start/end 按 report_date 过滤；全市场逐天按 report_date 时点请求、offset 翻页取全
+        # (稳定，越界返回空页；单天可超单次上限 5000 行，2023-08-29 共 5172 行)
+        [['report_rc', 'none', 'none', 'none', '', 'C', '30'],
          ['report_rc', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
     'estimates':  # 派生表，不调接口：从本地 report_rc/forecast/express/income/stock_indicator 全部历史算一致预期(稀疏时点 change-log)。

@@ -22,7 +22,7 @@ MIN_API_LIMIT = 100
 _guards = {}
 _guards_lock = threading.Lock()
 
-_throttle = {'size': 0, 'interval': 0, 'count': 0}
+_throttle = {'size': 0, 'interval': 0, 'count': 0, 'total': 0}   # total：进程里真实请求的总次数，不随节流重置
 _throttle_lock = threading.Lock()
 
 
@@ -35,6 +35,7 @@ def configure_throttle(batch_size, interval):
 def count_request():
     """每次真实请求前调用：计数，满 batch_size 次后暂停；暂停时持锁，所有线程一起等"""
     with _throttle_lock:
+        _throttle['total'] += 1
         size, interval = _throttle['size'], _throttle['interval']
         if not (size and interval):
             return
@@ -45,6 +46,11 @@ def count_request():
 
 _cache = {'on': False, 'data': {}}
 _cache_lock = threading.Lock()
+
+
+def request_count() -> int:
+    """进程里到现在为止真实请求的总次数(含二分多发的、翻页的每一页)，前后相减得一段下载的请求数"""
+    return _throttle['total']
 
 
 def set_cache(on: bool):
@@ -182,7 +188,8 @@ def guard(name: str, interval: dict, call, fmt: str = '%Y%m%d'):
         if not parts:
             return first  # 空返回原样交回
         if isinstance(parts[0], pd.DataFrame):
-            return parts[0] if len(parts) == 1 else pd.concat(parts, ignore_index=True)
+            filled = [p for p in parts if not p.empty]   # 空段不进 concat(pandas 对空表的处理将变，FutureWarning)
+            return filled[0] if len(filled) == 1 else pd.concat(filled, ignore_index=True) if filled else parts[0]
         return [row for part in parts for row in part]
 
     if any(interval.get(k) for k in _TIME_POINT_FIELDS):

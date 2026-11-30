@@ -730,7 +730,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
 
     Returns
     -------
-    None
+    int: 写入的行数
 
     Examples
     --------
@@ -768,7 +768,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
     if isinstance(asset_types, str):
         asset_types = str_to_list(asset_types)
 
-    from .datatables import get_tables_by_name_or_usage
+    from .datatables import get_tables_by_name_or_usage, get_built_in_table_schema
     from .data_channels import get_dependent_table, validate_channel, list_builtin_channels
 
     if data_source is None:
@@ -853,10 +853,11 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
             print(f'<{table}> can\'t be fetched from channel: {channel}!')
             continue
         specs = route_table_specs(channel, table, table_symbols)
-        # 依赖表(交易日行的日历 / 第 4 列基础表 / 第 8 列)必须在本地非空，否则报错；本次清单里的依赖表已排在前面下过
+        # 依赖表(交易日行的日历 / 第 4 列基础表 / 第 8 列)必须在本地存在，否则报错；本次清单里的依赖表已排在前面下过。
+        # 只查存在不查非空：下载成功的表 0 行也建空表(事件表在区间里可以没有事件)，不存在 = 没下载过
         for dependent in get_dependent_table(table, channel=channel, symbols=table_symbols) or []:
-            if data_source.get_table_info(dependent, print_info=False)['pk_max1'] in (None, 'N/A'):   # 不存在或空表
-                raise RuntimeError(f'<{table}> depends on <{dependent}>, which is empty, please refill it first')
+            if not data_source.table_data_exists(dependent):
+                raise RuntimeError(f'<{table}> depends on <{dependent}>, which does not exist, please refill it first')
 
         for spec_idx, spec in enumerate(specs):
             is_last_spec = spec_idx == len(specs) - 1
@@ -934,6 +935,8 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                     pbar.set_description(f'<{table}> {total_written} wrn{interruption_error_string}')
                     pbar.update()
                     total_rows_written += total_written
+            if not data_source.table_data_exists(table):   # 下载成功但 0 行：建空表，表示下过、没有数据
+                data_source.write_table_data(pd.DataFrame(columns=get_built_in_table_schema(table)[0]), table)
             if full:   # 全量下载成功：下过的代码置 Y，全市场行为全部在池的代码
                 codes = {kw[spec.fill_arg_name] for kw in arg_list} if spec.fill_arg_type == 'table_index' else None
                 set_full_flags(table, channel, codes, data_source)
@@ -943,7 +946,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
 
     print(f'\nData refill completed! {total_rows_written} rows written into {table_filled}/{len(table_list)} table(s)!')
 
-    return None
+    return total_rows_written
 
 
 def transfer_data(source: DataSource,

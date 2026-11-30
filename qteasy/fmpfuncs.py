@@ -918,6 +918,8 @@ def _us_latest_statement_codes(start: str, end: str) -> list:
 def _us_latest_statements(table: str, start: str, end: str) -> pd.DataFrame:
     """对最近有新财报的每只股票，用 table 的逐股行下载并合并返回；复用下载器的并行下载"""
     from qteasy.data_channels import fetch_batched_table_data, route_table_specs
+    if api_guard.is_full():   # 只能回看最近一段(最多 101 页)，全量翻完才报错：直接报错，整张清单退到逐股行
+        raise RuntimeError('latest-financial-statements is for daily updates, a full download goes per stock')
     codes = _us_latest_statement_codes(start, end)
     if not codes:
         return pd.DataFrame()
@@ -1048,15 +1050,13 @@ def _pick_same_day(res: pd.DataFrame, daily_table: str) -> pd.DataFrame:
     return res[keep].reset_index(drop=True)
 
 
-def _earnings_calendar(basic_table: str, start: str) -> pd.DataFrame:
-    """即将发布的财报(FMP earnings-calendar)：发布日在 start 起 250 天内的，按本地股票表过滤，每个报告期一行。
+def _earnings_calendar(basic_table: str) -> pd.DataFrame:
+    """即将发布的财报(FMP earnings-calendar)：发布日在今天(美东)起 250 天内的，按本地股票表过滤，每个报告期一行。
 
-    表存的是将要发布的日期，区间为 [start, start+250](港股中报到年报约 240 天)，不用 end；接口 ≤90 天，分段请求。
-    confirmed=0 表示发布日是 FMP 预估。
+    表只存将要发布的日期，区间为 [今天, 今天+250](港股中报到年报约 240 天)，不看传进来的 start/end(全量、日更都一样)；
+    接口 ≤90 天，分段请求。confirmed=0 表示发布日是 FMP 预估。
     """
-    if not start:
-        raise ValueError('earnings calendar needs a start date')
-    first = pd.Timestamp(regulate_date_format(start, force_format='date'))
+    first = pd.Timestamp.now(tz='America/New_York').normalize().tz_localize(None)
     data, seg_start, last = [], first, first + pd.Timedelta(days=250)
     while seg_start <= last:
         seg_end = min(seg_start + pd.Timedelta(days=89), last)
@@ -1095,12 +1095,12 @@ def _earnings_calendar(basic_table: str, start: str) -> pd.DataFrame:
     }).sort_values('report_date').drop_duplicates(['ts_code', 'end_date'], keep='last')
 
 
-def us_earnings(start: str = None, **_) -> pd.DataFrame:
-    return _earnings_calendar('us_stock_basic', start)
+def us_earnings(**_) -> pd.DataFrame:
+    return _earnings_calendar('us_stock_basic')
 
 
-def hk_earnings(start: str = None, **_) -> pd.DataFrame:
-    return _earnings_calendar('hk_stock_basic', start)
+def hk_earnings(**_) -> pd.DataFrame:
+    return _earnings_calendar('hk_stock_basic')
 
 
 def us_dividend(ts_code: str = None,

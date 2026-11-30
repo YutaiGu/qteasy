@@ -30,7 +30,7 @@ ERRORS_TO_CHECK_ON_RETRY = Exception
 
 # 撞到每分钟限额（报错含此文本）后依次等待这些秒数再重试同一区间，等完仍撞限则报错。
 # 每天/每小时额度、无权限等其他"最多访问该接口"类报错不等待，直接抛出
-_MINUTE_LIMIT_MARKER = '每分钟最多访问该接口'
+_MINUTE_LIMIT_MARKER = '每分钟最多访问该接口'   # 旧写法；2026-11 起是 "抱歉，您访问接口(report_rc)频率超限(300次/分钟)"
 _RATE_LIMIT_WAITS = (60, 120, 240)
 
 class APIError(RuntimeError):
@@ -39,9 +39,9 @@ class APIError(RuntimeError):
     """
     def __init__(self, api_name: str, error: Exception):
         text = str(error)
-        if _MINUTE_LIMIT_MARKER in text:
+        if _MINUTE_LIMIT_MARKER in text or ('频率超限' in text and '/分钟' in text):
             kind = 'rate_limit'
-        elif '最多访问该接口' in text:
+        elif '最多访问该接口' in text or '频率超限' in text:   # 每天、每小时的额度
             kind = 'quota'
         elif '权限' in text or '积分' in text:
             kind = 'plan'
@@ -129,6 +129,16 @@ def acquire_data(api_name, **kwargs):
             time.sleep(wait)
 
 
+def _concat_pages(pages: list, empty=None) -> pd.DataFrame:
+    """翻页、逐天请求的结果拼成一张表：空页和全空列不进 concat(pandas 对它们的处理将变，FutureWarning)，拼完补回原来的列；
+    没有页时返回 empty(默认空表)"""
+    filled = [page.dropna(axis=1, how='all') for page in pages if not page.empty]
+    if not filled:
+        return pd.DataFrame() if empty is None else empty
+    columns = list(dict.fromkeys(c for page in pages for c in page.columns))
+    return pd.concat(filled, ignore_index=True).reindex(columns=columns)
+
+
 def stock_basic(**_):  # C 行附带 start/end，用不上：基本信息只看此刻
     """A 股基本信息：此刻的股票池和本地上次的样子找不同(sharadarfuncs._diff_rows，同美股、港股)，返回要写回的行。
     股票池 = tushare stock_basic 上市(L)的股票；退市(D)的另取一次，给上次在池、此刻退市的代码退市日。
@@ -149,7 +159,7 @@ def stock_basic(**_):  # C 行附带 start/end，用不上：基本信息只看�
             page = guard('stock_basic', dict(list_status=list_status), lambda list_status:
                          pro.stock_basic(list_status=list_status, fields=fields, offset=offset))
             if page.empty:
-                return pd.concat(pages, ignore_index=True) if pages else page
+                return _concat_pages(pages, page)
             pages.append(page)
             offset += len(page)
 
@@ -263,7 +273,7 @@ def trade_cal(exchange: str = 'SSE',
             break
         pages.append(page)
         offset += len(page)
-    res = pd.concat(pages, ignore_index=True) if pages else page
+    res = _concat_pages(pages, page)
     logger_core.info(f'downloaded {len(res)} rows of data from tushare'
                      f' table trade_calendar with exchange={exchange}, start_date={start}'
                      f'end_date={end}, is_open={is_open}')
@@ -752,7 +762,7 @@ def daily_basic(ts_code: object = None,
                 break
             pages.append(page)
             offset += len(page)
-        res = pd.concat(pages, ignore_index=True) if pages else pd.DataFrame()
+        res = _concat_pages(pages, pd.DataFrame())
     else:
         res = guard('daily_basic', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
                     lambda ts_code, trade_date, start, end:
@@ -1127,7 +1137,7 @@ def daily(ts_code=None,
                 break
             pages.append(page)
             offset += len(page)
-        res = pd.concat(pages, ignore_index=True) if pages else page
+        res = _concat_pages(pages, page)
     else:
         res = guard('daily', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
                     lambda ts_code, trade_date, start, end:
@@ -1299,7 +1309,7 @@ def _factors_by_day(api: str, trade_date: str) -> pd.DataFrame:
             break
         pages.append(page)
         offset += len(page)
-    return pd.concat(pages, ignore_index=True) if pages else page
+    return _concat_pages(pages, page)
 
 
 def _ratios_of_day(api: str, trade_date: str) -> pd.DataFrame:
@@ -1312,7 +1322,8 @@ def _ratios_of_day(api: str, trade_date: str) -> pd.DataFrame:
     extra = [guard(api, dict(ts_code=code, start='19900101', end=prev), lambda ts_code, start, end:
                    getattr(pro, api)(ts_code=ts_code, start_date=start, end_date=end)).sort_values('trade_date').tail(1)
              for code in missing]
-    return _adj_ratios(pd.concat([before, today, *extra], ignore_index=True), since=trade_date)
+    parts = [f for f in (before, today, *extra) if not f.empty]   # 空表不进 concat(pandas 对空表的处理将变，FutureWarning)
+    return _adj_ratios(pd.concat(parts, ignore_index=True) if parts else today, since=trade_date)
 
 
 def _prev_day_or_start(start: str) -> str:
@@ -2333,7 +2344,7 @@ def disclosure_date(ts_code: str = None, start: str = None, end: str = None, **_
                 pages.append(page)
                 offset += len(page)
         non_empty = [page.dropna(axis=1, how='all') for page in pages if not page.empty]
-        return pd.concat(non_empty, ignore_index=True) if non_empty else pages[-1]
+        return pd.concat(non_empty, ignore_index=True) if non_empty else pd.DataFrame()   # 空页不进 pages：整段都没有时为空
     pages, offset = [], 0
     while True:
         page = guard('disclosure_date', dict(ts_code=ts_code), lambda ts_code:
@@ -2342,7 +2353,7 @@ def disclosure_date(ts_code: str = None, start: str = None, end: str = None, **_
             break
         pages.append(page)
         offset += len(page)
-    return pd.concat(pages, ignore_index=True) if pages else page
+    return _concat_pages(pages, page)
 
 
 def forecast(ts_code: str = None,
@@ -2551,8 +2562,8 @@ def dividend(ts_code: str = None,
     else:
         pages = pages_of(ts_code=ts_code, ann_date=ann_date, record_date=record_date, ex_date=ex_date,
                          imp_ann_date=imp_ann_date)
-    res = pd.concat(pages, ignore_index=True).drop_duplicates(['ts_code', 'end_date', 'div_proc']) if pages \
-        else pd.DataFrame()
+    res = _concat_pages(pages)
+    res = res.drop_duplicates(['ts_code', 'end_date', 'div_proc']) if not res.empty else res
     logger_core.info(f'Downloaded {len(res)} rows from tushare: dividend with ts_code={ts_code}, '
                      f'ann_date={ann_date}, record_date={record_date}, ex_date={ex_date}, imp_ann_date={imp_ann_date}')
     return res
@@ -2585,7 +2596,7 @@ def _implemented(ts_code: str, start: str, end: str, column: str) -> pd.DataFram
     else:
         pages = [p for day in pd.date_range(pd.to_datetime(start), pd.to_datetime(end)).strftime('%Y%m%d')
                  for p in pages_of(ex_date=day)]
-    raw = pd.concat(pages, ignore_index=True) if pages else pd.DataFrame()
+    raw = _concat_pages(pages, pd.DataFrame())
     if raw.empty:
         return raw
     raw = raw[(raw['div_proc'] == '实施') & (raw[column] > 0) & raw['ex_date'].notna()]
@@ -2637,7 +2648,7 @@ def equity_change(ts_code: str = None, start: str = None, end: str = None) -> pd
     """D 事件表(与 us_equity_change 同一张表的形式)：每行是本地 stock_indicator 总股本的一次变动，原因按死规则从别的表认，认不出的记校准：
         拆合股：本地 split 的除权日，上一行 × (比例 − 1)
         增发：stk_seasoned 实施的记录，深市 new_share_list_dt；沪市 plan_chg_ann_dt 当天或之后的第一个交易日(股本在发行结果公告日变)；
-              那天总股本有变动才认，股数 = fo_vol_act(同日多笔相加)；北交所未核实，不认
+              那天总股本有变动才认，股数 = fo_vol_act(同日多笔相加；有一笔缺股数则取当天的股本差)；北交所未核实，不认
         校准：当天其余的变动(回购注销、激励、行权、转股、吸收合并的注销等，tushare 没有对应的事件表)
     逐股：从本地这只股票 stock_indicator 的第一天推起，返回变动日在 [start, end] 内的行。
     全市场：[start, end] 内本地总股本有变动、或本地 split 有除权的股票逐股算；区间超过 30 天报错，整张清单退到逐股行(全量走逐股行)。"""
@@ -2681,9 +2692,9 @@ def _equity_rows(ts_code: str, start: str, end: str) -> pd.DataFrame:
             today.append(('拆合股', round(cur * (ratio[day] - 1)) if cur == cur else cur))
             cur = cur + today[-1][1]
         if day in filing.index:
-            if day in issue.index:
-                today.append(('增发', issue[day]))
-                cur = cur + issue[day]
+            if day in issue.index:   # 缺股数：当天的股本差都算增发
+                today.append(('增发', issue[day] if issue[day] == issue[day] else filing[day] - cur))
+                cur = cur + today[-1][1]
             rest = filing[day] - cur
             if not abs(rest) < 0.5:   # 没有上一行时为空，照写
                 today.append(('校准', rest))
@@ -2699,7 +2710,7 @@ def _equity_rows(ts_code: str, start: str, end: str) -> pd.DataFrame:
 
 
 def _issue_shares(ts_code: str) -> pd.Series:
-    """stk_seasoned 实施的增发 → 按增发日(见 equity_change)合计的实际发行股数；缺日期或股数的是数据源的脏记录，丢弃并警告。
+    """stk_seasoned 实施的增发 → 按增发日(见 equity_change)合计的实际发行股数；缺日期的是数据源的脏记录，丢弃并警告；缺股数的那天为空。
     接口按公告日过滤，公告日可晚于增发日，一律查到今天。"""
     if not ts_code.endswith(('.SZ', '.SH')):
         return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
@@ -2711,14 +2722,14 @@ def _issue_shares(ts_code: str) -> pd.Series:
         return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
     raw = raw[raw['cur_stage'] == '实施'].drop_duplicates()
     field = 'new_share_list_dt' if ts_code.endswith('.SZ') else 'plan_chg_ann_dt'
-    vol = pd.to_numeric(raw['fo_vol_act'], errors='coerce')
-    dirty = raw[field].isna() | vol.isna()
+    dirty = raw[field].isna()
     if dirty.any():
-        warnings.warn(f'tushare stk_seasoned {ts_code}: dropped {int(dirty.sum())} implemented records without {field} or fo_vol_act')
+        warnings.warn(f'tushare stk_seasoned {ts_code}: dropped {int(dirty.sum())} implemented records without {field}')
+    vol = pd.to_numeric(raw.loc[~dirty, 'fo_vol_act'], errors='coerce')
     day = pd.to_datetime(raw.loc[~dirty, field])
     if ts_code.endswith('.SH'):
         day = day.map(next_market_trade_day)
-    return vol[~dirty].groupby(day).sum()
+    return vol.groupby(day).sum().where(~vol.isna().groupby(day).any())   # 当天有一笔缺股数：整天为空，由股本差定
 
 
 # 'top_inst':  # New, 龙虎榜机构交易明细!
@@ -2801,7 +2812,7 @@ def index_member_all(l1_code: str = None,
             break
         pages.append(page)
         offset += len(page)
-    res = pd.concat(pages, ignore_index=True) if pages else page
+    res = _concat_pages(pages, page)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: sw_industry_detail with l1_code={l1_code}, '
                      f'l2_code={l2_code}, l3_code={l3_code}, ts_code={ts_code}')
     return res
@@ -3125,7 +3136,7 @@ def index_basic(ts_code: str = None,
             break
         pages.append(page)
         offset += len(page)
-    res = pd.concat(pages, ignore_index=True) if pages else page
+    res = _concat_pages(pages, page)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: index_basic with ts_code={ts_code}, '
                      f'name={name}, market={market}, publisher={publisher}, category={category}, fields={fields}')
     return res
@@ -3161,7 +3172,7 @@ def index_classify(index_code: str = None,
             break
         pages.append(page)
         offset += len(page)
-    res = pd.concat(pages, ignore_index=True) if pages else page
+    res = _concat_pages(pages, page)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: sw_industry with index_code={index_code}, '
                      f'level={level}, parent_code={parent_code}, src={src}')
     return res
@@ -4264,9 +4275,26 @@ def report_rc(ts_code: str = None,
                   'classify,author_name,op_rt,op_pr,tp,np,eps,pe,rd,roe,ev_ebitda,'
                   'rating,max_price,min_price')
     pro = ts.pro_api()
-    res = guard('report_rc', dict(ts_code=ts_code, trade_date=report_date, start=start, end=end),
-                lambda ts_code, trade_date, start, end:
-                pro.report_rc(ts_code=ts_code, report_date=trade_date, start_date=start, end_date=end, fields=fields))
+    if not ts_code and report_date is None and start and end:
+        # 全市场(C 行)：逐天按 report_date 时点请求，offset 翻到空页取全(翻页实测稳定，越界返回空页)，页大小由接口默认，
+        # 偏移按实际返回行数推进；单天可超过单次上限(2023-08-29 共 5172 行)，按区间交给 guard 切不开
+        start, end = (regulate_date_format(d, force_format='%Y%m%d') for d in (start, end))
+        pages = []
+        for day in pd.date_range(pd.to_datetime(start), pd.to_datetime(end)).strftime('%Y%m%d'):
+            offset = 0
+            while True:
+                page = guard('report_rc', dict(trade_date=day), lambda trade_date:
+                             pro.report_rc(report_date=trade_date, offset=offset, fields=fields))
+                if page.empty:
+                    break
+                pages.append(page)
+                offset += len(page)
+        non_empty = [page.dropna(axis=1, how='all') for page in pages]   # 全空列不参与 concat(FutureWarning)
+        res = pd.concat(non_empty, ignore_index=True) if non_empty else pd.DataFrame(columns=fields.split(','))
+    else:
+        res = guard('report_rc', dict(ts_code=ts_code, trade_date=report_date, start=start, end=end),
+                    lambda ts_code, trade_date, start, end:
+                    pro.report_rc(ts_code=ts_code, report_date=trade_date, start_date=start, end_date=end, fields=fields))
     # 主键 (ts_code, report_date, org_name, quarter) 任一为空则无法入库(MySQL 主键非空);
     # 这类行多为未标预测报告期的研报，对一致预期无用，直接丢弃
     res = res.dropna(subset=['ts_code', 'report_date', 'org_name', 'quarter'])

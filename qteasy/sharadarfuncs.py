@@ -545,14 +545,14 @@ def _us_filings(raw: pd.DataFrame, spl: pd.DataFrame) -> pd.Series:
 
 def _change_rows(ts_code: str, filing: pd.Series, ratio: pd.Series, cur: float = np.nan) -> pd.DataFrame:
     """数据源给的总股本 filing(美股财报、港股理杏仁记录)、拆股比例 ratio(都按日期索引) → D 表的行；cur 是第一天之前的总股本，没有为空。
-    同一天先拆股后校准：拆合股 = 上一行 × (比例 − 1)，校准 = 数据源的股数 − 拆股后的股数；当天各行的总股本都是当天最后的。
+    同一天先拆股后校准：拆合股 = 上一行 × (比例 − 1) 按股取整，校准 = 数据源的股数 − 拆股后的股数；当天各行的总股本都是当天最后的。
     还没有总股本时的拆股不写：上市前的拆股，或订阅窗口之前的数据拉不到；之后的第一条已是拆后的。港股 lxrfuncs.hk_equity_change 共用。"""
     rows = []
     for day in sorted(set(filing.index) | set(ratio.index)):
         today = []
-        if day in ratio.index:
-            today.append(('拆合股', cur * (ratio[day] - 1)))
-            cur = cur * ratio[day]
+        if day in ratio.index:   # 送转按股取整，零碎股的差额进校准
+            today.append(('拆合股', round(cur * (ratio[day] - 1)) if cur == cur else cur))
+            cur = cur + today[-1][1]
         if day in filing.index:
             today.append(('校准', filing[day] - cur))
             cur = filing[day]
@@ -651,7 +651,7 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
 
     只读本地真实原始价 us_stock_daily 和三张事件表，公式同 Sharadar 的复权价：
     拆股 r(拆后 ÷ 拆前)，分红和分拆价值 1 + 当天合计 ÷ 当天收盘，同一天相乘。非交易日的事件归到下一个交易日。
-    本地第一天价格之前的事件(上市前的拆股)不影响收益，不写。
+    本地第一天价格之前的事件不影响收益，不写；上市日(本地 us_stock_basic 现在的行)当天及之前的(上市前的股份转换)没有前收，也不写。
     """
     if ts_code is None:
         return pd.DataFrame()
@@ -660,14 +660,17 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     if raw.empty:
         return pd.DataFrame()
     close = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
+    basic = ds.read_security_data('us_stock_basic', shares=ts_code, primary_key_in_index=False)
+    listed = pd.to_datetime(basic.loc[basic['end_date'].isna(), 'list_date']).max() if not basic.empty else pd.NaT
+    listed = pd.Timestamp.min if pd.isna(listed) else listed
 
-    def read(table):  # 事件归到下一个交易日；超出本地价格的不写
+    def read(table):  # 事件归到下一个交易日；超出本地价格的、上市日及之前的不写
         df = ds.read_security_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
         if df.empty:
             return df
         date = pd.to_datetime(df['ex_date'])
         pos = close.index.searchsorted(date)
-        keep = (pos < len(close)) & (date >= close.index[0])
+        keep = (pos < len(close)) & (date >= close.index[0]) & (date > listed)
         return df[keep].assign(day=close.index[pos[keep]])
     ratio = {}
     spl = read('us_split')
