@@ -15,7 +15,7 @@ import pandas as pd
 import tushare as ts
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.api_guard import guard
+from qteasy.api_guard import guard, cached_request
 from qteasy.datatables import get_built_in_table_schema
 
 from qteasy.utilfuncs import (
@@ -1501,6 +1501,22 @@ def _statement(api, name, ts_code, rpt_date, start, end, period, max_rows=None, 
                  api(ts_code=ts_code, ann_date=ann_date, start_date=start, end_date=end, period=period, **kwargs))
 
 
+def _period_label(res: pd.DataFrame, name: str) -> pd.DataFrame:
+    """三大财报加财年、期别、累计标记、币种和来源(fiscal_year / period / cumulative / currency / source，A 股全是 CNY)：A 股全部 12 月结年，期别按报告期月份记
+    来自哪份报告，03 → Q1、06 → H1、09 → Q3、12 → Y；数值是年初累计，cumulative 全为 1；资产负债表是期末时点，同样记。
+    报告期不在季末的(北交所招股书里的 07-31 这类)不是任何一期，丢弃并警告。"""
+    if res.empty or 'end_date' not in res.columns:
+        return res
+    end = pd.to_datetime(res['end_date'], format='%Y%m%d', errors='coerce')
+    period = end.dt.month.map({3: 'Q1', 6: 'H1', 9: 'Q3', 12: 'Y'})
+    dirty = period.isna()
+    if dirty.any():
+        warnings.warn(f'tushare {name}: dropped {int(dirty.sum())} rows whose end_date is not a quarter end '
+                      f'({sorted(set(res.loc[dirty, "end_date"].astype(str)))[:5]})')
+    return res[~dirty].assign(fiscal_year=end[~dirty].dt.year.astype(str), period=period[~dirty], cumulative=1,
+                              currency='CNY', source='tushare')
+
+
 def income(ts_code: str = None,
            rpt_date: str = None,
            start: str = None,
@@ -1640,7 +1656,7 @@ def income(ts_code: str = None,
     logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
                      f'ann_date={rpt_date}, start_date={start}, end_date={end}, period={period}, '
                      f'report_type={report_type}, comp_type={comp_type}')
-    return res
+    return _period_label(res, name)
 
 
 def income_vip(**kwargs) -> pd.DataFrame:
@@ -1878,7 +1894,7 @@ def balance(ts_code: str = None,
     logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
                      f'ann_date={rpt_date}, start_date={start}, end_date={end}, period={period}, '
                      f'report_type={report_type}, comp_type={comp_type}')
-    return res
+    return _period_label(res, name)
 
 
 def balance_vip(**kwargs) -> pd.DataFrame:
@@ -2061,7 +2077,7 @@ def cashflow(ts_code: str = None,
     logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
                      f'ann_date={rpt_date}, start_date={start}, end_date={end}, period={period}, '
                      f'report_type={report_type}, comp_type={comp_type}')
-    return res
+    return _period_label(res, name)
 
 
 def cashflow_vip(**kwargs) -> pd.DataFrame:
@@ -2407,7 +2423,7 @@ def forecast(ts_code: str = None,
     logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
                      f'ann_date={ann_date}, start_date={start}, end_date={end}, period={period}, '
                      f'type={type}')
-    return res
+    return res.assign(currency='CNY')
 
 
 def forecast_vip(**kwargs) -> pd.DataFrame:
@@ -2485,7 +2501,7 @@ def express(ts_code: str = None,
                 api(ts_code=ts_code, ann_date=ann_date, start_date=start, end_date=end, period=period, fields=fields))
     logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
                      f'ann_date={ann_date}, start_date={start}, end_date={end}, period={period}')
-    return res
+    return res.assign(currency='CNY')
 
 
 def express_vip(**kwargs) -> pd.DataFrame:
@@ -2569,6 +2585,22 @@ def dividend(ts_code: str = None,
     return res
 
 
+@cached_request('tushare')
+def _dividend_pages(endpoint: str, **kw) -> list:
+    """dividend 一次查询的全部页：offset 翻到空页取全(翻页实测稳定，越界返回空页)，偏移按实际返回行数推进。
+    split、dividend 两张表的查询一模一样，开了请求缓存时只真发一次；缓存套在 guard 外面，命中不计节流。"""
+    pro = ts.pro_api()
+    fields = 'ts_code,end_date,ann_date,div_proc,stk_div,cash_div,cash_div_tax,record_date,ex_date,pay_date,div_listdate,' \
+             'imp_ann_date,base_date,base_share,update_flag'
+    pages, offset = [], 0
+    while True:
+        page = guard(endpoint, kw, lambda **_: pro.dividend(**kw, fields=fields, offset=offset))
+        if page.empty:
+            return pages
+        pages.append(page)
+        offset += len(page)
+
+
 def _implemented(ts_code: str, start: str, end: str, column: str) -> pd.DataFrame:
     """dividend 实施行里 column > 0 的，一个除权除息日一行，同日多笔合计(split、cash_dividend 共用)；
     公告日取最早的实施公告日，预案公告日取最早的，税后分红相加，其余取第一笔；分红年度不写(同日两笔可分属两个年度)。
@@ -2578,24 +2610,11 @@ def _implemented(ts_code: str, start: str, end: str, column: str) -> pd.DataFram
     2 个分红年度不同、都是 0(000908 2026-03-11、603998 2026-01-16)，金额、登记日、派息日都相同的算一笔；然后合计。
     1500 只 14897 个除息日 flag 之后剩 20 个：金额相同 14 个，11 个复权因子只对得上一笔、3 个核不了；
     金额不同 6 个，4 个复权因子对得上合计，2 个是数据源的错(002352 2024-11-07、600733 1996-11-22)。"""
-    pro = ts.pro_api()
-    fields = 'ts_code,end_date,ann_date,div_proc,stk_div,cash_div,cash_div_tax,record_date,ex_date,pay_date,div_listdate,' \
-             'imp_ann_date,base_date,base_share,update_flag'
-
-    def pages_of(**kw):   # offset 翻到空页取全(翻页实测稳定，越界返回空页)，偏移按实际返回行数推进
-        pages, offset = [], 0
-        while True:
-            page = guard('dividend', kw, lambda **_: pro.dividend(**kw, fields=fields, offset=offset))
-            if page.empty:
-                return pages
-            pages.append(page)
-            offset += len(page)
-
     if ts_code:
-        pages = pages_of(ts_code=ts_code)
+        pages = _dividend_pages('dividend', ts_code=ts_code)
     else:
         pages = [p for day in pd.date_range(pd.to_datetime(start), pd.to_datetime(end)).strftime('%Y%m%d')
-                 for p in pages_of(ex_date=day)]
+                 for p in _dividend_pages('dividend', ex_date=day)]
     raw = _concat_pages(pages, pd.DataFrame())
     if raw.empty:
         return raw
@@ -4298,6 +4317,24 @@ def report_rc(ts_code: str = None,
     # 主键 (ts_code, report_date, org_name, quarter) 任一为空则无法入库(MySQL 主键非空);
     # 这类行多为未标预测报告期的研报，对一致预期无用，直接丢弃
     res = res.dropna(subset=['ts_code', 'report_date', 'org_name', 'quarter'])
+    # 2026-08 起 tushare 把年度预测标成最新财报的季度(中报后 Q2、三季报后 Q3)：同一份研报某年没有 Q4、只有一条 Q1~Q3 的
+    # 是年度预测，改标 Q4；有 Q4 的那一年 Q1~Q3 是真的季度(累计)预测，照存
+    year = res['quarter'].str[:4]
+    group = res.groupby(['ts_code', 'report_date', 'org_name', year])['quarter']
+    no_q4 = ~group.transform(lambda s: s.str.endswith('Q4').any())
+    single = group.transform('size') == 1
+    if (no_q4 & ~single).any():
+        warnings.warn(f'tushare report_rc: {int((no_q4 & ~single).sum())} rows in report-years with several quarters '
+                      f'but no Q4, labels kept')
+    res.loc[no_q4 & single, 'quarter'] = year[no_q4 & single] + 'Q4'
+    # 财年、期别和累计标记：季度照原样，Q4 是年度预测记 Y；预测值同财报一样是年初累计
+    res = res.assign(fiscal_year=year, period=res['quarter'].str[4:].map({'Q1': 'Q1', 'Q2': 'Q2', 'Q3': 'Q3', 'Q4': 'Y'}),
+                     cumulative=1, currency='CNY')
+    dirty = res['period'].isna()
+    if dirty.any():
+        warnings.warn(f'tushare report_rc: dropped {int(dirty.sum())} rows with unknown quarter '
+                      f'({sorted(set(res.loc[dirty, "quarter"]))[:5]})')
+        res = res[~dirty]
     logger_core.info(f'downloaded {len(res)} rows of data from tushare'
                      f' table report_rc with ts_code={ts_code}, start_date={start}, end_date={end}')
     return res

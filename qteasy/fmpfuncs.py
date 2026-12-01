@@ -664,31 +664,29 @@ def us_treasury(start: str = None, end: str = None) -> pd.DataFrame:
     return res
 
 
-def period_label(dates, annual_date) -> pd.Series:
-    """预测期的名字(与财报 end_date 同义)：年报那一期是四季报记 FY-12-31，往前依次 09-30 / 06-30 / 03-31。
-
-    dates 是各期的结账日，annual_date 是这只股票任一年度预测的结账日；只看结账日之间相差几个月，不查公司几月结年：
-    距年报 0 个月(或 12 的倍数)是 Q4，差 3 个月是 Q3，6 是 Q2，9 是 Q1；财年 = 该期所属年报结账日所在年。
-    结账日落在月初 7 天内的(52/53 周财年跨月)按上月算。
-    """
-    d = pd.to_datetime(pd.Series(dates)) - pd.Timedelta(days=7)
-    a = pd.Timestamp(annual_date) - pd.Timedelta(days=7)
-    m = d.dt.year * 12 + d.dt.month
-    n = ((a.year * 12 + a.month - m) % 12 / 3).round().astype(int) % 4   # 距年报几个季：0 = Q4
-    fy_end = m + n * 3                                                   # 该期所属年报的结账月
-    fy, q = (fy_end - 1) // 12, 4 - n
-    return pd.to_datetime(fy.astype(str) + '-' + (q * 3).astype(str).str.zfill(2) + '-01') + pd.offsets.MonthEnd(0)
+def _month_index(dates) -> pd.Series:
+    """结账日所在月的序号(年 × 12 + 月 - 1)；落在月初 7 天内的(52/53 周财年跨月)按上月算。"""
+    d = pd.to_datetime(pd.Series(dates)).reset_index(drop=True) - pd.Timedelta(days=7)
+    return d.dt.year * 12 + d.dt.month - 1
 
 
-def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.DataFrame:
+def compustat_year(dates, to_year_end) -> pd.Series:
+    """Compustat 财年：年报 1–5 月结账记前一年，6–12 月记当年。dates 是各期结账日，to_year_end 是离年报还差几个季度。"""
+    month = _month_index(dates) + 3 * pd.Series(to_year_end).reset_index(drop=True)
+    return (month // 12 - (month % 12 < 5)).astype(str)
+
+
+def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str, annual: str) -> pd.DataFrame:
     """单只股票的分析师一致预期快照(FMP analyst-estimates)，金额为财报申报币种，经 db.changelog 只留相对库内上一版
-    有实质变化的行。美股、港股共用，income_table / db 决定市场，time_zone 是该市场的时区(下载日按它取)。
+    有实质变化的行。美股、港股共用，income_table / db 决定市场，time_zone 是该市场的时区(下载日按它取)，
+    annual 是该市场财报里全年那一期的名字(美股 Y、港股 Q4)。
 
     只留期末日晚于最新已披露财报的期：财年结束到财报发布之间共识仍有效，不能按今天切。最新财报及其币种读本地依赖表
     income_table(map 第 8 列声明，下载前已更新)；表里没有这只股(FMP 没有它的财报)则没有币种，跳过并警告。接口按 page
     翻到空页，limit 最大 1000；quarter 不在套餐内时跳过并警告，annual 照常。
-    FMP 的 date 是各期结账日(未披露时是 12-30 / 03-30 这类近似日)，target_date 存报告期的名字(period_label，按它自己的年度预测定
-    第几季)，与财报 end_date 同义；没有年度预测就没法定名字，整只跳过并警告。
+    FMP 只给 date(各期结账日，未披露时是 12-30 / 03-30 这类近似日)，原样存 target_date；annual 的 date 就是年报结账日，
+    记 annual 参数(cumulative 1)；quarter 按离年度预测结账日差几个月定第几季，差 0 / 3 / 6 / 9 个月记 Q4 / Q3 / Q2 / Q1
+    (cumulative 0，半年报公司只有 Q2 / Q4)；没有年度预测就没法定第几季，整只跳过并警告。财年按 Compustat 规则，与财报同义。
     FMP 对没人预测的指标填 0 而不是空：numAnalystsEps 为 0 时 eps/net_profit 置空，numAnalystsRevenue 为 0 时
     revenue 置空，两者都为 0 的整条丢弃。另有人数不为 0 但 eps 和 net_profit 同时为 0 的(如腾讯 2030 年度，25 人)，
     也是没有预测，同样置空。缺 date(主键)的记录是数据源自己的脏数据，丢弃并警告。
@@ -699,8 +697,9 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
     if income.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in {income_table}, currency unknown, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
-    latest = income.sort_values('end_date').iloc[-1]
-    reported, currency = pd.Timestamp(latest['end_date']), latest['currency']   # end_date 是报告期的名字
+    reported = pd.to_datetime(income['end_date']).max()
+    fmp_rows = income[income['source'] == 'fmp']   # 预测是 FMP 的币种；没有 FMP 财报的只能用本市场财报的
+    currency = (income if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
     fmp_map = {
         'epsAvg': 'eps', 'epsHigh': 'eps_high', 'epsLow': 'eps_low',
         'revenueAvg': 'revenue', 'revenueHigh': 'revenue_high', 'revenueLow': 'revenue_low',
@@ -729,26 +728,32 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
             items.extend(data)
             page += 1
         if items:
-            frames.append(pd.DataFrame(items).assign(target_period='Y' if period == 'annual' else 'Q'))
+            frames.append(pd.DataFrame(items).assign(_annual=period == 'annual'))
     if not frames:
         return pd.DataFrame(columns=db.COLUMNS)
     raw = pd.concat([f.dropna(axis=1, how='all') for f in frames], ignore_index=True)  # 全空列不参与类型推断，后面 reindex 补回
-    if (raw['target_period'] == 'Y').sum() == 0:
-        warnings.warn(f'FMP analyst-estimates {ts_code}: no annual estimate, periods can not be named, skipped')
-        return pd.DataFrame(columns=db.COLUMNS)
     raw['date'] = to_timezone_datetime(raw['date'], 'America/New_York')
     dirty = raw['date'].isna()
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
-        raw = raw[~dirty]
-
+        raw = raw[~dirty].reset_index(drop=True)
+    if not raw['_annual'].any():
+        warnings.warn(f'FMP analyst-estimates {ts_code}: no annual estimate, periods can not be named, skipped')
+        return pd.DataFrame(columns=db.COLUMNS)
+    month = _month_index(raw['date'])
+    year_end = _month_index([raw.loc[raw['_annual'], 'date'].max()]).iloc[0]                 # 年度预测的结账月
+    quarter = (4 - ((year_end - month) % 12 / 3).round().astype(int) % 4).where(~raw['_annual'], 4)   # 离年报差几个季度
+    keep = month > _month_index([reported]).iloc[0]                                           # 只留未披露的期
+    raw, quarter = raw[keep].reset_index(drop=True), quarter[keep].reset_index(drop=True)
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
         trade_date=get_current_timezone_datetime(time_zone).normalize(),   # 下载日，按表所属市场
-        target_date=period_label(raw['date'], raw.loc[raw['target_period'] == 'Y', 'date'].max()).values,
+        target_date=raw['date'],
+        fiscal_year=compustat_year(raw['date'], 4 - quarter).values,
+        target_period=('Q' + quarter.astype(str)).where(~raw['_annual'], annual).values,
+        cumulative=raw['_annual'].astype(int),
         currency=currency,
-    )
-    res = res[res['target_date'] > reported].reindex(columns=db.COLUMNS)
+    ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
         if dt == 'date':
             res[col] = pd.to_datetime(res[col], errors='raise')
@@ -770,14 +775,14 @@ def us_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import UsEstimateDatabase
-    return _fmp_estimates(ts_code, 'us_income', UsEstimateDatabase(), 'America/New_York')
+    return _fmp_estimates(ts_code, 'us_income', UsEstimateDatabase(), 'America/New_York', annual='Y')
 
 
 def hk_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import HkEstimateDatabase
-    return _fmp_estimates(ts_code, 'hk_income', HkEstimateDatabase(), 'Asia/Hong_Kong')
+    return _fmp_estimates(ts_code, 'hk_income', HkEstimateDatabase(), 'Asia/Hong_Kong', annual='Q4')
 
 
 def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
@@ -786,7 +791,8 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
 
     FMP 代码：.SH → .SS，.SZ 不变；入库仍用 tushare 代码。币种恒为 CNY。只留期末日晚于最新已披露财报的期，
     最新财报读本地 income(tushare 的表，先更新好)，没有这只股则跳过并警告。接口按 page 翻到空页，limit 最大 1000。
-    date 取月末；没人预测的指标 FMP 填 0：按人数为 0、或 eps 与 net_profit 同时为 0 置空，两个人数都为 0 整条丢弃；
+    date 是结账日，原样存 target_date；A 股全部 12 月结年，结账月 3 / 6 / 9 / 12 → Q1~Q4(FMP 的季度预测是单季，cumulative 0)，
+    财年是结账日的年份；结账月不是季末的(FMP 自己给错的)无法定期，丢弃并警告。没人预测的指标 FMP 填 0：按人数为 0、或 eps 与 net_profit 同时为 0 置空，两个人数都为 0 整条丢弃；
     缺 date 的记录丢弃并警告；数值列按 SCHEMA 转换后再比较。
     """
     if ts_code is None:
@@ -808,7 +814,7 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if income.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in income, latest reported period unknown, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
-    reported = pd.to_datetime(income['end_date']).max() + pd.offsets.MonthEnd(0)
+    reported = _month_index([pd.to_datetime(income['end_date']).max()]).iloc[0]   # 最新已披露财报的结账月
 
     items, page = [], 0
     while True:
@@ -826,14 +832,22 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
         raw = raw[~dirty]
+    month = _month_index(raw['date']).values                                  # 年 × 12 + 月 - 1
+    dirty = month % 3 != 2
+    if dirty.any():
+        warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {int(dirty.sum())} records not at a quarter end '
+                      f'({sorted(set(raw.loc[dirty, "date"].dt.strftime("%Y-%m-%d")))[:5]})')
+    keep = ~dirty & (month > reported)                                         # 只留未披露的期
+    raw, month = raw[keep], month[keep]
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
         trade_date=get_current_timezone_datetime('Asia/Shanghai').normalize(),   # 下载日，按表所属市场
-        target_date=raw['date'] + pd.offsets.MonthEnd(0),
-        target_period='Q',
+        target_date=raw['date'],
+        fiscal_year=(month // 12).astype(str),                                  # A 股 12 月结年
+        target_period=['Q' + str(m % 12 // 3 + 1) for m in month],              # 单季
+        cumulative=0,
         currency='CNY',
-    )
-    res = res[res['target_date'] > reported].reindex(columns=db.COLUMNS)
+    ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
         if dt == 'date':
             res[col] = pd.to_datetime(res[col], errors='raise')
@@ -849,14 +863,15 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
 def _us_financials_common(endpoint: str, ts_code: str) -> list:
     """拉取 income/balance/cashflow 全部年报、季报，返回该股全部历史的 item 列表。
 
-    end_date 是报告期标识，与 A 股同义：财年第 N 季记为 fiscalYear 年的 N 季末(Q1 03-31 … Q4/FY 12-31)，不是实际截止日；
-    实际截止日(FMP 的 date，如 AAPL 06-27)另存 period_end。缺 fiscalYear/period 的记录无法定期，丢弃并警告。
+    end_date 是实际截止日(FMP 的 date，如 AAPL 06-27)；期别用 FMP 的 period，Q1–Q4 照原样(cumulative 0)，FY 记 Y
+    (cumulative 1)，半年报公司只有 Q2 / Q4，是半年值；财年按 Compustat 规则由截止日和期别算，FMP 的 fiscalYear 是公司
+    自报的，另存。period 不是 Q1–Q4 / FY 的记录无法定期，丢弃并警告。
     FMP 财报接口只认 symbol/limit/period，不认日期、不翻页，单次最多 1000 条：按最大值取该股全部历史，返回满 1000 条
     说明可能没取全，报错。不按日期筛选：接口的发布日(filingDate)不可靠(有的等于报告期末)，按它筛选会漏掉晚收录的
     财报；拉到一只股票就写入全部，由主键去重。缺截止日(主键)或币种(金额无法解释)的记录是数据源自己的脏数据，
-    丢弃并警告。
+    丢弃并警告；主键(截止日、期别、币种)相同的多条也是，留接口返回的第一条并警告。
     """
-    items = []
+    items, seen = [], set()
     for period in ('annual', 'quarter'):
         data = guard(endpoint, dict(ts_code=ts_code), lambda ts_code:
                      _fmp_get(endpoint, symbol=ts_code, period=period, limit=1000))
@@ -868,19 +883,24 @@ def _us_financials_common(endpoint: str, ts_code: str) -> list:
                 warnings.warn(f'FMP {endpoint} {ts_code} {period}: dropped a record without date or reportedCurrency '
                               f'(date={item.get("date")!r}, fiscalYear={item.get("fiscalYear")!r})')
                 continue
-            q = _QUARTER_END.get(item.get('period'))
-            if q is None or not str(item.get('fiscalYear', '')).isdigit():
-                warnings.warn(f'FMP {endpoint} {ts_code} {period}: dropped a record without fiscalYear/period '
-                              f'(date={item.get("date")!r}, fiscalYear={item.get("fiscalYear")!r}, period={item.get("period")!r})')
+            to_year_end = {'Q1': 3, 'Q2': 2, 'Q3': 1, 'Q4': 0}.get(item.get('period')) if period == 'quarter' else \
+                (0 if item.get('period') == 'FY' else None)
+            if to_year_end is None:
+                warnings.warn(f'FMP {endpoint} {ts_code} {period}: dropped a record with unknown period '
+                              f'(date={item.get("date")!r}, period={item.get("period")!r})')
                 continue
-            item['_end_date'] = pd.Timestamp(f'{int(item["fiscalYear"])}-{q}')   # 报告期标识，与 A 股同义：财年第 N 季 → N 季末
-            item['_period_end'] = period_end                                   # 实际截止日
-            item['_period'] = 'Y' if period == 'annual' else 'Q'
+            item['_end_date'] = period_end
+            item['_period'] = 'Y' if period == 'annual' else item['period']
+            item['_cumulative'] = int(period == 'annual')
+            item['_fiscal_year'] = compustat_year([period_end], [to_year_end]).iloc[0]
+            key = (period_end, item['_period'], item['reportedCurrency'])
+            if key in seen:
+                warnings.warn(f'FMP {endpoint} {ts_code} {period}: more than one record for {item["date"]} {item["period"]}, '
+                              f'kept the first')
+                continue
+            seen.add(key)
             items.append(item)
     return items
-
-
-_QUARTER_END = {'Q1': '03-31', 'Q2': '06-30', 'Q3': '09-30', 'Q4': '12-31', 'FY': '12-31'}
 
 
 def _us_latest_statement_codes(start: str, end: str) -> list:
@@ -1255,10 +1275,12 @@ def us_income(ts_code: str = None,
         'ts_code':              ts_code,
         'end_date':             i['_end_date'],
         'period':               i['_period'],
-        'period_end':           i['_period_end'],
-        'filing_date':          to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
-        'fiscal_year':          i.get('fiscalYear', ''),
+        'cumulative':           i['_cumulative'],
         'currency':             i['reportedCurrency'],
+        'source':               'fmp',
+        'filing_date':          to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
+        'fiscal_year':          i['_fiscal_year'],
+        'fiscal_year_reported': i.get('fiscalYear', ''),
         'revenue':              i.get('revenue'),
         'oper_cost':            i.get('costOfRevenue'),
         'gross_profit':         i.get('grossProfit'),
@@ -1309,10 +1331,12 @@ def us_balance(ts_code: str = None,
         'ts_code':                    ts_code,
         'end_date':                   i['_end_date'],
         'period':                     i['_period'],
-        'period_end':                 i['_period_end'],
-        'filing_date':                to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
-        'fiscal_year':                i.get('fiscalYear', ''),
+        'cumulative':                 i['_cumulative'],
         'currency':                   i['reportedCurrency'],
+        'source':                     'fmp',
+        'filing_date':                to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
+        'fiscal_year':                i['_fiscal_year'],
+        'fiscal_year_reported':       i.get('fiscalYear', ''),
         'cash':                       i.get('cashAndCashEquivalents'),
         'st_investments':             i.get('shortTermInvestments'),
         'cash_and_st_inv':            i.get('cashAndShortTermInvestments'),
@@ -1370,31 +1394,21 @@ def us_balance(ts_code: str = None,
     return pd.DataFrame(rows)  # 金额为报告原币，见 currency 列
 
 
+_HK_KEEP = ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'filing_date', 'fiscal_year', 'fiscal_year_reported']
+
+
 def hk_balance_debt(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """港股 hk_balance 里 FMP 负责的两列：total_debt、net_debt(理杏仁没有总债务：腾讯的长期票据不在它任何字段里)。
-    其余列由理杏仁通道写；这里只返回主键 + 这两列，写入用 merge_type='patch'，两边互不覆盖。"""
-    return _hk_fill_rows(us_balance(ts_code, start, end), 'hk_balance', ['total_debt', 'net_debt'])
+    """港股 hk_balance 里 FMP 的行(source fmp)：只有 total_debt、net_debt(理杏仁没有总债务：腾讯的长期票据不在它任何字段里)。
+    照 FMP 自己的期别、币种落库，与理杏仁的行各占一行，读取时再拼。"""
+    res = us_balance(ts_code, start, end)
+    return res if res.empty else res[_HK_KEEP + ['total_debt', 'net_debt']]
 
 
 def hk_income_da(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """港股 hk_income 里 FMP 负责的三列：da、ebitda、ebit(理杏仁利润表没有折旧摊销)。
-    其余列由理杏仁通道写；这里只返回主键 + 这三列，写入用 merge_type='patch'，两边互不覆盖。"""
-    return _hk_fill_rows(us_income(ts_code, start, end), 'hk_income', ['da', 'ebitda', 'ebit'])
-
-
-def _hk_fill_rows(res: pd.DataFrame, table: str, columns: list) -> pd.DataFrame:
-    """FMP 给港股财报表补列：只填本地表里理杏仁已经写了的行(按主键过滤)，不自己造行——FMP 的期比理杏仁多(1987 年起、
-    半年报公司的季度行)，造出来的行只有这几列、其余全空，估值读到会炸。所以理杏仁那一行要先跑。"""
-    if res.empty:
-        return res
-    from qteasy import QT_DATA_SOURCE
-    local = QT_DATA_SOURCE.read_security_data(table, shares=res['ts_code'].iloc[0], primary_key_in_index=False)
-    if local.empty:
-        return pd.DataFrame()
-    keys = local[['ts_code', 'end_date', 'period']].assign(end_date=lambda d: pd.to_datetime(d['end_date']))
-    # 代码取本地那一行存的(改代码前的期在旧代码下)
-    res = res.drop(columns='ts_code').assign(end_date=pd.to_datetime(res['end_date'])).merge(keys, on=['end_date', 'period'])
-    return res[['ts_code', 'end_date', 'period'] + columns]
+    """港股 hk_income 里 FMP 的行(source fmp)：只有 da、ebitda、ebit(理杏仁利润表没有折旧摊销)。
+    照 FMP 自己的期别、币种落库，与理杏仁的行各占一行，读取时再拼。"""
+    res = us_income(ts_code, start, end)
+    return res if res.empty else res[_HK_KEEP + ['da', 'ebitda', 'ebit']]
 
 
 def us_cashflow(ts_code: str = None,
@@ -1412,10 +1426,12 @@ def us_cashflow(ts_code: str = None,
         'ts_code':                ts_code,
         'end_date':               i['_end_date'],
         'period':                 i['_period'],
-        'period_end':             i['_period_end'],
-        'filing_date':            to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
-        'fiscal_year':            i.get('fiscalYear', ''),
+        'cumulative':             i['_cumulative'],
         'currency':               i['reportedCurrency'],
+        'source':                 'fmp',
+        'filing_date':            to_timezone_datetime(i.get('filingDate'), 'America/New_York'),
+        'fiscal_year':            i['_fiscal_year'],
+        'fiscal_year_reported':   i.get('fiscalYear', ''),
         'net_income':             i.get('netIncome'),
         'da':                     i.get('depreciationAndAmortization'),
         'deferred_tax':           i.get('deferredIncomeTax'),

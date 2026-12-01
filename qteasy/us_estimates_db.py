@@ -1,6 +1,8 @@
 # coding=utf-8
 """us_estimates 表的领域对象：schema(与 datatables.py 镜像) + 多源下载 + 写入。"""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -17,8 +19,11 @@ class EstimateDatabase:
       AEstimateDatabase    A股(tushare 源)  -> estimates
     去重/写库逻辑只写一遍，靠 self.TABLE / self.COMPARE_KEYS 多态适配各自的表。
 
-    各市场共同的口径：列完全一致；target_period 只有 Y(年度) / Q(单期，按源给的期存，半年报公司的半年期也存为 Q，
-    使用方按财报表的披露节奏决定用不用)；target_date 为目标期所在月的月末；金额为申报币种(currency 列)；
+    各市场共同的口径：列完全一致；fiscal_year / target_period / cumulative 与财报的 fiscal_year / period / cumulative 同义：
+    美港季度 Q1–Q4(单季，cumulative 0；半年报公司只有 Q2 / Q4，是半年值)，年度用该市场财报全年那一期的名字(美股 Y、
+    港股 Q4，cumulative 1)，财年按 Compustat 规则；A 股同 report_rc.period，Q1 / Q2 / Q3 / Y，全是年初累计；
+    一期由 (fiscal_year, target_period, cumulative) 确定，
+    target_date 是该期截止日(美港为 FMP 给的 date)；金额为申报币种(currency 列)；
     只存尚未披露的期；相对上一版变动 >1% 才写一条。
 
     另附一组共识加权的纯计算方法(score/skill/herding/weights/consensus)：按分析师历史准确度
@@ -134,15 +139,18 @@ class EstimateDatabase:
             from qteasy import QT_DATA_SOURCE
             data_source = QT_DATA_SOURCE
         ts_code = df['ts_code'].iloc[0]
+        dirty = df.duplicated(self.PRIMARY_KEYS)   # 同一期给了多条是数据源自己的脏数据，留接口返回的第一条
+        if dirty.any():
+            warnings.warn(f'{self.TABLE} {ts_code}: {int(dirty.sum())} more rows for the same period, kept the first')
+            df = df[~dirty]
         existing = data_source.read_security_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
         if existing.empty:
             return df
-        existing['target_date'] = pd.to_datetime(existing['target_date'])
         baseline = (existing.sort_values('trade_date')
-                    .groupby(['target_date', 'target_period']).last())
+                    .groupby(['fiscal_year', 'target_period', 'cumulative']).last())
         keep = []
         for _, row in df.iterrows():
-            key = (row['target_date'], row['target_period'])
+            key = (row['fiscal_year'], row['target_period'], row['cumulative'])
             base = baseline.loc[key] if key in baseline.index else None
             keep.append(self._changed(row, base))
         return df[keep]
@@ -165,8 +173,10 @@ class UsEstimateDatabase(EstimateDatabase):
     SCHEMA = {
         'ts_code':              'varchar',  # 美股代码, 无后缀, 例: 'AAPL'
         'trade_date':           'date',     # 快照日(美东时区), 例: '2025-07-25'
-        'target_date':          'date',     # 预测目标期末日(财报截止日), 例: '2025-12-31'
-        'target_period':        'varchar',  # 期型: 'Y'年报 / 'Q'季报
+        'fiscal_year':          'varchar',  # 财年(Compustat), 同财报 fiscal_year, 例: '2025'
+        'target_period':        'varchar',  # 期别, 同财报 period: 'Q1'~'Q4' 单季; 年度美股 'Y'、港股 'Q4'
+        'cumulative':           'int',      # 1 年初累计 / 0 只含本期: 季度 0, 年度 1
+        'target_date':          'date',     # 预测目标期截止日(FMP 的 date), 例: '2025-09-27'
         'currency':             'varchar',  # 币种, 同财报申报币种, 例: 'USD' / 'TWD'
         'eps':                  'double',   # 每股, 均值, 例: 7.25
         'eps_high':             'double',   # 每股, 最高预测
@@ -192,7 +202,7 @@ class UsEstimateDatabase(EstimateDatabase):
         'num_analysts_revenue': 'int',      # 营收预测分析师数, 例: 12
     }
     COLUMNS = list(SCHEMA)
-    PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'target_period']
+    PRIMARY_KEYS = ['ts_code', 'trade_date', 'fiscal_year', 'target_period', 'cumulative']
 
 
 class HkEstimateDatabase(UsEstimateDatabase):
@@ -216,8 +226,10 @@ class AEstimateDatabase(EstimateDatabase):
     SCHEMA = {
         'ts_code':              'varchar',  # A股代码, .SH/.SZ/.BJ 后缀, 例: '600111.SH'
         'trade_date':           'date',     # 观测日(研报日), 例: '2025-07-25'
+        'fiscal_year':          'varchar',  # 财年, 同 report_rc.fiscal_year, 例: '2025'
+        'target_period':        'varchar',  # 期别: 'Q1' / 'Q2' / 'Q3' / 'Y', 同 report_rc.period
+        'cumulative':           'int',      # 1 年初累计, 同 report_rc 全为 1
         'target_date':          'date',     # 预测目标期末日(财报截止日), 例: '2025-12-31'
-        'target_period':        'varchar',  # 期型: 'Y'年报 / 'Q'季报(与 us_estimates 统一)
         'currency':             'varchar',  # 币种, 恒为 'CNY'(结构对齐)
         'eps':                  'double',   # 元/股, 均值, round(4), 例: 1.2345
         'eps_high':             'double',   # 元/股, 最高预测, round(4)
@@ -243,11 +255,10 @@ class AEstimateDatabase(EstimateDatabase):
         'num_analysts_revenue': 'int',      # 营收预测机构数, 例: 6
     }
     COLUMNS = list(SCHEMA)
-    PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'target_period']
+    PRIMARY_KEYS = ['ts_code', 'trade_date', 'fiscal_year', 'target_period', 'cumulative']
 
-    # report_rc.quarter 类型 → 标准期型('Q'季报 / 'Y'年报) 及期末日
-    _QUARTER_MAP = {'Q1': 'Q', 'Q2': 'Q', 'Q3': 'Q', 'Q4': 'Y', 'H1': 'Q', 'H2': 'Y', 'Y': 'Y'}
-    _PERIOD_END  = {'Q1': '0331', 'Q2': '0630', 'Q3': '0930', 'Q4': '1231'}
+    # report_rc.period → 期末日(A 股全部 12 月结年)
+    _PERIOD_END  = {'Q1': '0331', 'Q2': '0630', 'Q3': '0930', 'Y': '1231'}
     # 法定披露截止日,按 target_date.month 区分;未来期没真实披露日时拿它兜底
     _DEADLINE_MD = {3: (0, '0430'), 6: (0, '0831'), 9: (0, '1031'), 12: (1, '0430')}
     _share_cache = {}   # ts_code -> DataFrame(trade_date, total_share 万股)
@@ -313,9 +324,8 @@ class AEstimateDatabase(EstimateDatabase):
         baseline = {}
         existing = data_source.read_table_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
         if not existing.empty:
-            existing['target_date'] = pd.to_datetime(existing['target_date'])
             for _, r in existing.sort_values('trade_date').iterrows():
-                baseline[(r['target_date'], r['target_period'])] = r
+                baseline[(r['fiscal_year'], r['target_period'], r['cumulative'])] = r
         kept = []
         tables = {}                                        # 最近一次揭晓日 -> (能力分, 抱团度)
         for d in sorted(obs.unique()):
@@ -327,7 +337,7 @@ class AEstimateDatabase(EstimateDatabase):
             skill_of, herd = tables[key]
             snap = self._snapshot(rc, day, ts_code, stale_days, disc, skill_of, herd, shares)
             for _, row in snap.iterrows():
-                key = (row['target_date'], row['target_period'])
+                key = (row['fiscal_year'], row['target_period'], row['cumulative'])
                 if self._changed(row, baseline.get(key)):
                     kept.append(row.to_dict())
                     baseline[key] = row
@@ -369,16 +379,6 @@ class AEstimateDatabase(EstimateDatabase):
         return total
 
     @classmethod
-    def _target(cls, quarter):
-        """report_rc.quarter('2026Q2') → (target_date, 期型); 日期用原始quarter查, 标签用映射后。"""
-        if not isinstance(quarter, str) or len(quarter) < 5 or not quarter[:4].isdigit():
-            return None, None
-        y, q = quarter[:4], quarter[4:]
-        d = cls._PERIOD_END.get(q)
-        t = cls._QUARTER_MAP.get(q)
-        return (pd.Timestamp(f'{y}{d}'), t) if d and t else (None, None)
-
-    @classmethod
     def _share_history(cls, ts_code, data_source):
         """该股历年总股本(万股)，取自本地 stock_indicator，按交易日升序；缺表则空。
 
@@ -406,13 +406,11 @@ class AEstimateDatabase(EstimateDatabase):
     def _prepare(self, rc, ts_code, data_source=None):
         """report_rc 明细 → 附 target_date/target_period 及派生数值列(营收/净利 万元→元)。
 
-        季报一律转成【单季】(本期累计 − 上期累计)，与 us_estimates 口径统一；年报(Y)保持全年。
-        缺相邻期时该条留空，不猜。只保留金额，不在此算 eps：跨送转日时各研报的股本口径不同，
+        数值按原样(年初累计)用，期别即 report_rc.period，与 income 的同期实际值口径一致。只保留金额，不在此算 eps：跨送转日时各研报的股本口径不同，
         逐条换算再加权会把新旧口径混在一起，eps 改由 _snapshot 用快照当日股本统一换算。
         """
-        td_tp = rc['quarter'].apply(self._target)
-        rc = rc.assign(target_date=[x[0] for x in td_tp], target_period=[x[1] for x in td_tp])
-        rc = rc[rc['target_period'].notna()].copy()
+        rc = rc.assign(target_date=pd.to_datetime(rc['fiscal_year'] + rc['period'].map(self._PERIOD_END)),
+                       target_period=rc['period'])
         rc['report_date_dt'] = pd.to_datetime(rc['report_date'], errors='coerce')
         rc = rc[rc['report_date_dt'].notna()]
         if rc.empty:
@@ -421,7 +419,6 @@ class AEstimateDatabase(EstimateDatabase):
 
         rc['_revenue']    = pd.to_numeric(rc['op_rt'], errors='coerce') * 1e4
         rc['_net_profit'] = pd.to_numeric(rc['np'],    errors='coerce') * 1e4
-        rc = self._to_single_quarter(rc)
         rc['_yield']      = pd.to_numeric(rc['rd'], errors='coerce').where(lambda s: s > 0)   # 预测股息率(%)，0 即未给
         rc['_tp']         = rc[['max_price', 'min_price']].apply(
                                 lambda c: pd.to_numeric(c, errors='coerce')).mean(axis=1)
@@ -442,32 +439,6 @@ class AEstimateDatabase(EstimateDatabase):
         merged.loc[only_eps, '_net_profit'] = (
             pd.to_numeric(merged.loc[only_eps, 'eps'], errors='coerce') * merged.loc[only_eps, '_shares'])
         return merged.drop(columns=['trade_date', 'total_share', 'close'])
-
-    @staticmethod
-    def _to_single_quarter(rc):
-        """季报的累计值转单季：同一份研报里，本期累计 − 同年上一期累计。年报(Y)不动。
-
-        A股财报按年初至今累计披露，券商预测沿用同一口径；美股本就是单季。统一成单季后
-        各期之间才能直接比较，也才能和 us_estimates 对齐。
-        """
-        rc = rc.copy()
-        quarterly = rc['target_period'] == 'Q'
-        if not quarterly.any():
-            return rc
-        rc['_year'] = rc['target_date'].dt.year
-        keys = ['org_name', 'report_date_dt', '_year']
-        for column in ('_revenue', '_net_profit'):
-            ordered = rc.sort_values(keys + ['target_date'])
-            previous = ordered.groupby(keys)[column].shift(1)      # 同一研报、同一年的上一期累计
-            gap = ordered['target_date'].dt.month - ordered.groupby(keys)['target_date'].shift(1).dt.month
-            single = ordered[column] - previous
-            # 只有相邻期(相差一个季度)才能相减；上期缺失或不相邻则留空
-            usable = ordered['target_period'].eq('Q') & gap.eq(3) & previous.notna()
-            first_quarter = ordered['target_period'].eq('Q') & ordered['target_date'].dt.month.eq(3)
-            rc.loc[ordered.index[usable], column] = single[usable]
-            drop = ordered['target_period'].eq('Q') & ~usable & ~first_quarter
-            rc.loc[ordered.index[drop], column] = None              # 一季度本身即单季，无需相减
-        return rc.drop(columns=['_year'])
 
     @staticmethod
     def _mhl(s):
@@ -684,7 +655,7 @@ class AEstimateDatabase(EstimateDatabase):
 
             np_m,  np_h,  np_l  = agg(g['_net_profit'], 'score_np')
             rev_m, rev_h, rev_l = agg(g['_revenue'], 'score_op_rt')
-            if np_m is None and rev_m is None:                        # 该期无可用预测(如单季缺相邻期)
+            if np_m is None and rev_m is None:                        # 该期无可用预测
                 continue
             # eps 由共识净利润除以【快照当日】股本派生：送转前后各研报的股本口径不同，
             # 逐条换算再加权会混口径，统一用当日股本换算，送转日干净地跳一次
@@ -703,7 +674,8 @@ class AEstimateDatabase(EstimateDatabase):
             dv_v = dps_v / close * 100 if dps_v is not None and close else None            # 按快照日股价换回股息率(%)
             rows.append({
                 'ts_code': ts_code, 'trade_date': obs_date.normalize(),
-                'target_date': tdate, 'target_period': tp, 'currency': 'CNY',
+                'target_date': tdate, 'fiscal_year': str(tdate.year), 'target_period': tp, 'cumulative': 1,
+                'currency': 'CNY',
                 'eps': eps_m, 'eps_high': eps_h, 'eps_low': eps_l,
                 'revenue': rev_m, 'revenue_high': rev_h, 'revenue_low': rev_l,
                 'net_profit': np_m, 'net_profit_high': np_h, 'net_profit_low': np_l,

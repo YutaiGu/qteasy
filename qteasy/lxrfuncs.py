@@ -471,15 +471,15 @@ def _hk_equity_rows(ts_code: str, raw: pd.DataFrame, since, until) -> pd.DataFra
 
 def hk_mainbz(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """港股营收构成(理杏仁 operation-revenue-constitution)：每期按业务、按地区两棵树，子项带父项名；合計行没有父项，父项记它自己；
-    只作标题的行(没有数值)不存。接口的 date 是期末(UTC 格式，转成香港日期)，存入 period_end；end_date 是报告期的名字(period_label，
-    与财报 end_date 同义)，第几季按本地依赖表 hk_income 这只股年报的结账日定；hk_income 里没有年报的股票定不了名字，返回空。
+    只作标题的行(没有数值)不存。接口的 date 是结账日(UTC 格式，转成香港日期)，存 end_date；值是年初累计(同 hk_income 的
+    q.t_o)，cumulative 1。接口没有 reportType：每个结账日一份财报，期别和财年取本地依赖表 hk_income 同一结账日那一行的；
+    hk_income 里没有这个结账日的对不上是哪份财报，丢弃并警告。
     接口区间按期末过滤，公告晚 1~4 个月：start 倒 366 天。
     个别股票接口服务器报 500(它自己的 TypeError)：是数据源对这只股票的问题，跳过这只并警告。
     """
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE
-    from qteasy.fmpfuncs import period_label
     try:
         raw = _lxr_dated('hk/company/operation-revenue-constitution', ts_code, start, end, cut='date', back=366, time_zone=_HK_TZ,
                          fields={'date': 'date', 'declarationDate': 'date', 'currency': 'str', 'dataList': 'obj'})
@@ -489,10 +489,6 @@ def hk_mainbz(ts_code: str = None, start: str = None, end: str = None) -> pd.Dat
     if raw.empty:
         return pd.DataFrame()
     income = QT_DATA_SOURCE.read_security_data('hk_income', shares=ts_code, primary_key_in_index=False)
-    annual = income.loc[income['period'] == 'Y', 'period_end'] if not income.empty else pd.Series(dtype=object)
-    if annual.empty:
-        logger_core.info(f'hk_mainbz {ts_code}: no annual report in hk_income, period name undefined, skipped')
-        return pd.DataFrame()
     rows = []
     for _, r in raw.iterrows():
         for item in r['dataList'] or []:
@@ -501,13 +497,22 @@ def hk_mainbz(ts_code: str = None, start: str = None, end: str = None) -> pd.Dat
             rows.append((r['date'], r['declarationDate'], r['currency'],
                          item.get('parentItemName') or item['itemName'], item['itemName'],
                          item.get('revenue'), item.get('costs'), item.get('grossProfitMargin')))
-    res = pd.DataFrame(rows, columns=['period_end', 'ann_date', 'curr_type', 'bz_parent', 'bz_item',
+    res = pd.DataFrame(rows, columns=['end_date', 'ann_date', 'curr_type', 'bz_parent', 'bz_item',
                                       'bz_sales', 'bz_cost', 'gross_margin'])
     res['ts_code'] = ts_code
-    res['period_end'] = pd.to_datetime(res['period_end'])
+    res['end_date'] = pd.to_datetime(res['end_date'])
     res['ann_date'] = pd.to_datetime(res['ann_date'])
-    res['end_date'] = period_label(res['period_end'].values, pd.to_datetime(annual).max()).values
-    return res[['ts_code', 'end_date', 'bz_parent', 'bz_item', 'period_end', 'ann_date',
+    if not income.empty:
+        income = income[(income['source'] == 'lixingren') & (income['cumulative'] == 1)]
+    labels = (income.assign(end_date=pd.to_datetime(income['end_date']))[['end_date', 'period', 'fiscal_year']]
+              .drop_duplicates('end_date') if not income.empty else pd.DataFrame(columns=['end_date', 'period', 'fiscal_year']))
+    res = res.merge(labels, on='end_date', how='left').assign(cumulative=1)
+    dirty = res['period'].isna()
+    if dirty.any():
+        warnings.warn(f'hk_mainbz {ts_code}: dropped {int(dirty.sum())} rows whose end_date is not in hk_income '
+                      f'({sorted(set(res.loc[dirty, "end_date"].dt.strftime("%Y-%m-%d")))[:5]})')
+        res = res[~dirty]
+    return res[['ts_code', 'end_date', 'bz_parent', 'bz_item', 'period', 'cumulative', 'fiscal_year', 'ann_date',
                 'bz_sales', 'bz_cost', 'gross_margin', 'curr_type']]
 
 
@@ -572,7 +577,9 @@ _FS_FIELDS = {   # 理杏仁六类财报各自认的字段(文档)，利润表 p
 }
 _FS_ENDPOINT = {t: f'hk/company/fs/{t}' for t in
                 ('non_financial', 'bank', 'security', 'insurance', 'reit', 'other_financial')}
-_FS_PERIOD = {'first_quarterly_report': 'Q', 'interim_report': 'Q', 'third_quarterly_report': 'Q', 'annual_report': 'Q'}
+_FS_PERIOD = {   # reportType → (季度期别, 半年期别, 离年报还差几个季度)
+    'first_quarterly_report': ('Q1', None, 3), 'interim_report': ('Q2', 'H1', 2),
+    'third_quarterly_report': ('Q3', None, 1), 'annual_report': ('Q4', 'H2', 0)}
 
 
 def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type: dict, flow: bool) -> pd.DataFrame:
@@ -580,12 +587,14 @@ def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type
     接口区间按财报日过滤，公告晚 1~4 个月：start 截到上市日(_listed)后倒 366 天(_back)，财报日早于上市日的丢掉。
     财报类型读本地依赖表 hk_stock_basic 的 fs_type，六类各认一套字段(_FS_FIELDS[kind][fs_type])，整类全取：
     能对上现有列的(common + by_type[fs_type])填进那一列，其余存成 kind_代码 列；没有 fs_type 的返回空。
-    flow=True 是利润表：Q 行取单期原始值(季报公司 q.c_o 单季；只出半年报的公司没有单季值，用 hy.c_o 半年)，Y 行取年报的
-    y.t_o；flow=False 是资产负债表时点值 q.t_o，Q 行每份财报一行，年报再写一行 Y。
-    end_date 是报告期的名字(period_label，按年报的财报日定第几季)，period_end 是财报日，filing_date 是 reportDate(公告日)，
-    利润表另存 auditOpinionType。
+    接口给什么落什么，不加减：每份财报一个口径一行，期别按 reportType(一季报 Q1、中报 Q2 / H1、三季报 Q3、年报 Q4 / H2)。
+    q.t_o(利润表是年初累计到本期，资产负债表是期末余额)记 Q1–Q4、cumulative 1；利润表另有 q.c_o 单季记 Q1–Q4、cumulative 0，
+    hy.c_o 单个半年记 H1 / H2、cumulative 0；接口没给的口径(只出半年报的公司没有 q.c_o)没有那一行。
+    reportType 不认识的记录无法定期，缺币种的金额无法解释，丢弃并警告。
+    end_date 是财报日(实际截止日)，filing_date 是 reportDate(公告日)；财年按 Compustat 规则由财报日和 reportType 算，
+    理杏仁的 standardDate 是它自己的标签(按财年起始年)，不存；利润表另存 auditOpinionType。
     """
-    from qteasy.fmpfuncs import period_label
+    from qteasy.fmpfuncs import compustat_year
     max_metrics = 128
     basic = _live_basic(ts_code)
     fs_type = basic['fs_type'].iloc[0] if not basic.empty else None
@@ -600,8 +609,8 @@ def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type
     listed, start = listed
     start = _back(start, 366)   # 区间按财报日过滤，公告晚 1~4 个月
     end = regulate_date_format(end, force_format='date') if end else None
-    metrics = sorted({f'q.{kind}.{c}.{"c_o" if flow else "t_o"}' for c in fields}
-                     | ({f'hy.{kind}.{c}.c_o' for c in fields} | {f'y.{kind}.{c}.t_o' for c in fields} if flow else set()))
+    groups = [('q', 't_o', 1)] + ([('q', 'c_o', 0), ('hy', 'c_o', 0)] if flow else [])   # (粒度, 口径, cumulative)
+    metrics = sorted(f'{g}.{kind}.{c}.{v}' for g, v, _ in groups for c in fields)
     data = {}
     for i in range(0, len(metrics), max_metrics):
         chunk = metrics[i:i + max_metrics]
@@ -624,31 +633,24 @@ def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type
 
     rows = []
     for item in data.values():
-        base = dict(ts_code=ts_code, period_end=to_timezone_datetime(item['date'], _HK_TZ),
+        report = item.get('reportType')
+        if report not in _FS_PERIOD or not item.get('currency'):
+            warnings.warn(f'lixingren fs {ts_code}: dropped a record with unknown reportType or without currency '
+                          f'(date={item.get("date")!r}, reportType={report!r}, currency={item.get("currency")!r})')
+            continue
+        quarter, half, to_year_end = _FS_PERIOD[report]
+        end_date = to_timezone_datetime(item['date'], _HK_TZ)
+        base = dict(ts_code=ts_code, end_date=end_date,
                     filing_date=to_timezone_datetime(item.get('reportDate'), _HK_TZ),
-                    currency=item.get('currency'), report_type=item.get('reportType'))
+                    fiscal_year=compustat_year([end_date], [to_year_end]).iloc[0], currency=item['currency'], source='lixingren')
         if flow:
             base['audit_opinion'] = item.get('auditOpinionType')
-            q = {col: pick(item, 'q', c, 'c_o') for c, col in fields.items()}
-            if all(v is None for v in q.values()):          # 没有单季值：半年报公司
-                q = {col: pick(item, 'hy', c, 'c_o') for c, col in fields.items()}
-            rows.append({**base, 'period': 'Q', **q})
-            if item.get('reportType') == 'annual_report':
-                rows.append({**base, 'period': 'Y', **{col: pick(item, 'y', c, 't_o') for c, col in fields.items()}})
-        else:
-            q = {col: pick(item, 'q', c, 't_o') for c, col in fields.items()}
-            rows.append({**base, 'period': 'Q', **q})
-            if item.get('reportType') == 'annual_report':
-                rows.append({**base, 'period': 'Y', **q})
+        for gran, ctype, cumulative in groups:
+            values = {col: pick(item, gran, c, ctype) for c, col in fields.items()}
+            if any(v is not None for v in values.values()):
+                rows.append({**base, 'period': quarter if gran == 'q' else half, 'cumulative': cumulative, **values})
     res = pd.DataFrame(rows)
-    res = res[res['period_end'] >= listed]   # 上市前的财报(旧公司的，或招股书里的)不要
-    annual = res.loc[res['report_type'] == 'annual_report', 'period_end']
-    if annual.empty:
-        logger_core.info(f'lixingren fs {ts_code}: no annual report in range, period name undefined, skipped')
-        return pd.DataFrame()
-    res['end_date'] = period_label(res['period_end'].values, annual.max()).values
-    res['fiscal_year'] = res['end_date'].dt.year.astype(str)
-    return res.drop(columns='report_type')
+    return res[res['end_date'] >= listed] if not res.empty else res   # 上市前的财报(旧公司的，或招股书里的)不要
 
 
 def hk_income(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:

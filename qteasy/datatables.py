@@ -97,7 +97,7 @@ table_name(key):            数据表的名称（主键）自定义表名称不�
 
 5, freq:                    表内数据的频率，如分钟、日、周等
                             设置为'D'、'W'等，用于筛选不同的数据表
-                            
+    
 6, index_column:            数据表的索引列，除了数据表的Primary Key以外需要额外创建的索引列, 使用mysql数据库存储
                             数据时设置索引可以大大提高查询性能，对于文件存储形式无效
 7, partition_column:        数据表的分区列，使用mysql数据库存储时，使用KEY(column)分区方式，对于文件存储形式无效
@@ -1004,7 +1004,7 @@ TABLE_SCHEMA = {
          },
 
     'us_estimates':  # 美股盈利预测快照(稀疏时点 change-log，列与 estimates 完全一致)
-        {'columns':    ['ts_code', 'trade_date', 'target_date', 'target_period', 'currency',
+        {'columns':    ['ts_code', 'trade_date', 'fiscal_year', 'target_period', 'cumulative', 'target_date', 'currency',
                         'eps', 'eps_high', 'eps_low',
                         'revenue', 'revenue_high', 'revenue_low',
                         'net_profit', 'net_profit_high', 'net_profit_low',
@@ -1013,7 +1013,7 @@ TABLE_SCHEMA = {
                         'sga_expense', 'sga_expense_high', 'sga_expense_low',
                         'target_price', 'dividend',
                         'num_analysts_eps', 'num_analysts_revenue'],
-         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(2)', 'varchar(3)',
+         'dtypes':     ['varchar(20)', 'date', 'varchar(4)', 'varchar(2)', 'tinyint', 'date', 'varchar(3)',
                         'double', 'double', 'double',
                         'double', 'double', 'double',
                         'double', 'double', 'double',
@@ -1022,7 +1022,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double',
                         'double', 'double',
                         'int', 'int'],
-         'remarks':    ['股票代码', '快照日期(NYSE时区)', '预测目标期截止日', '类型(Q/Y)', '币种(同财报申报币种)',
+         'remarks':    ['股票代码', '快照日期(NYSE时区)', '财年(Compustat，同财报)', '期别(同财报：季度 Q1–Q4；年度美股 Y、港股 Q4)', '累计(季度 0，年度 1)', '预测目标期截止日(FMP 的 date)', '币种(同财报申报币种)',
                         'EPS均值', 'EPS高', 'EPS低',
                         '营业收入均值', '营业收入高', '营业收入低',
                         '净利润均值', '净利润高', '净利润低',
@@ -1031,11 +1031,11 @@ TABLE_SCHEMA = {
                         'SG&A均值', 'SG&A高', 'SG&A低',
                         '目标价', '股息率(%)',
                         'EPS预测师数', '营收预测师数'],
-         'prime_keys': [0, 1, 2, 3]
+         'prime_keys': [0, 1, 2, 3, 4]
          },
 
     'us_income':
-        {'columns':    ['ts_code', 'end_date', 'period', 'period_end', 'filing_date', 'fiscal_year', 'currency',
+        {'columns':    ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'filing_date', 'fiscal_year', 'fiscal_year_reported',
                         'revenue', 'oper_cost', 'gross_profit',
                         'rd_exp', 'sga_expense', 'operating_expense', 'cost_and_expense',
                         'interest_income', 'interest_expense', 'da', 'ebitda', 'ebit',
@@ -1045,7 +1045,7 @@ TABLE_SCHEMA = {
                         'admin_exp', 'sell_exp', 'other_expenses', 'net_interest_income', 'non_oper_income_ex_int',
                         'discontinued_net_profit', 'other_adj_net_income', 'net_income_deductions',
                         'bottom_line_net_income'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'date', 'date', 'varchar(4)', 'varchar(4)',
+         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'date', 'varchar(4)', 'varchar(4)',
                         'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double',
@@ -1055,7 +1055,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double',
                         'double'],
-         'remarks':    ['股票代码', '报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4/FY 为 12-31)', '报告类型(Q/Y)', '实际截止日', '提交日期', '财年', '报告币种(金额均为原币)',
+         'remarks':    ['股票代码', '报告期(实际截止日)', '期别(FMP 的 period：Q1–Q4，FY 记 Y；半年报公司只有 Q2 / Q4，是半年值)', '累计(1 年初累计 / 0 只含本期；季度 0，年度 1)', '报告币种(金额均为原币)', '来源(fmp)', '提交日期', '财年(Compustat：年报 1–5 月结账记前一年，6–12 月记当年)', '公司自报财年(FMP fiscalYear)',
                         '营业收入', '营业成本', '毛利润',
                         '研发费用', '销售管理费用', '运营费用', '总成本费用',
                         '利息收入', '利息支出', '折旧摊销', 'EBITDA', 'EBIT',
@@ -1064,7 +1064,7 @@ TABLE_SCHEMA = {
                         'EPS', '稀释EPS', '加权股数', '稀释加权股数',
                         '管理费用(G&A)', '销售费用(S&M)', '其他营业费用', '净利息收入', '非营业收益(不含利息)',
                         '终止经营净利润', '净利润其他调整', '净利润扣减项', '最终净利润(bottom line)'],
-         'prime_keys': [0, 1, 2]},
+         'prime_keys': [0, 1, 2, 3, 4, 5]},
 
     'us_dividend':
         {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'currency', 'ann_date', 'record_date', 'pay_date'],
@@ -1129,26 +1129,26 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]},
 
     'hk_income':  # 港股：us_income 的列(理杏仁能对上的科目填进去) + 理杏仁 ps.* 其余科目(列名 ps_代码)
-        {'columns':    ["ts_code", "end_date", "period", "period_end", "filing_date", "fiscal_year", "currency", "revenue", "oper_cost", "gross_profit", "rd_exp", "sga_expense", "operating_expense", "cost_and_expense", "interest_income", "interest_expense", "da", "ebitda", "ebit", "operating_income", "other_income", "total_profit", "income_tax", "continued_net_profit", "n_income_attr_p", "basic_eps", "diluted_eps", "shares_out", "shares_out_dil", "admin_exp", "sell_exp", "other_expenses", "net_interest_income", "non_oper_income_ex_int", "discontinued_net_profit", "other_adj_net_income", "net_income_deductions", "bottom_line_net_income", "ps_oi", "ps_ii", "ps_faci", "ps_or", "ps_ie", "ps_face", "ps_fe", "ps_nfceg", "ps_sbcc", "ps_iifaajv", "ps_iifa", "ps_iifjv", "ps_ivi", "ps_ciofv", "ps_fvcoip", "ps_ailor", "ps_cilor", "ps_ooi", "ps_ooe", "ps_npatshaoehopc", "ps_npatmsh", "ps_adddicwrornci", "ps_nonifrs_op", "ps_nonifrs_opatoehopc", "ps_tci", "ps_tciatshaoehopc", "ps_tciatoshopc", "ps_tciatmsh", "ps_tciatrnci", "ps_natooci", "ps_da", "ps_da_om", "ps_ra", "ps_nfaci", "ps_ep", "ps_tas", "ps_oail", "ps_nfifb", "ps_nfifib", "ps_nfifam", "ps_oic", "ps_ei", "ps_adi", "ps_ir", "ps_iifb", "ps_nbii", "ps_nifaci", "ps_s", "ps_ce", "ps_crcfri", "ps_iiicr", "ps_irrcfri", "ps_phdrfpip", "ps_rie", "ps_faceoio", "ps_ise", "ps_aoripp", "ps_arfri", "ps_iifefici", "ps_nrifefrich", "ps_iefb", "ps_nbie", "ps_niface", "ps_ercfri", "ps_poe", "ps_mpf", "ps_npi", "ps_twuh", "ps_tda", "ps_dtuh", "audit_opinion"],
-         'dtypes':     ["varchar(20)", "date", "varchar(2)", "date", "date", "varchar(4)", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "varchar(60)"],
-         'remarks':    ["股票代码", "报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4/FY 为 12-31)", "报告类型(Q/Y)", "实际截止日", "提交日期", "财年", "报告币种(金额均为原币)", "营业收入", "营业成本", "毛利润", "研发费用", "销售管理费用", "运营费用", "总成本费用", "利息收入", "利息支出", "折旧摊销", "EBITDA", "EBIT", "营业利润", "其他非营业净收益", "税前利润", "所得税", "持续经营净利润", "净利润", "EPS", "稀释EPS", "加权股数", "稀释加权股数", "管理费用(G&A)", "销售费用(S&M)", "其他营业费用", "净利息收入", "非营业收益(不含利息)", "终止经营净利润", "净利润其他调整", "净利润扣减项", "最终净利润(bottom line)", "理杏仁 ps.oi：营业收入", "理杏仁 ps.ii：利息收入", "理杏仁 ps.faci：手续费及佣金收入", "理杏仁 ps.or：其他收入", "理杏仁 ps.ie：利息支出", "理杏仁 ps.face：手续费及佣金支出", "理杏仁 ps.fe：财务费用", "理杏仁 ps.nfceg：外币兑换净收益", "理杏仁 ps.sbcc：股份酬金成本", "理杏仁 ps.iifaajv：对联营企业及合营企业的投资收益", "理杏仁 ps.iifa：对联营公司的投资收益", "理杏仁 ps.iifjv：对合营企业的投资收益", "理杏仁 ps.ivi：投资收益", "理杏仁 ps.ciofv：公允价值变动收益", "理杏仁 ps.fvcoip：投资物业公允值变动", "理杏仁 ps.ailor：资产减值损失", "理杏仁 ps.cilor：信用减值损失", "理杏仁 ps.ooi：其他业务收入", "理杏仁 ps.ooe：其他业务成本", "理杏仁 ps.npatshaoehopc：归属于母公司股东及其他权益持有者的净利润", "理杏仁 ps.npatmsh：少数股东损益", "理杏仁 ps.adddicwrornci：可赎回少数股东权益利息及回购视同股利分配", "理杏仁 ps.nonifrs_op：非国际公认会计准则净利润", "理杏仁 ps.nonifrs_opatoehopc：非国际公认会计准则归属于母公司股东净利润", "理杏仁 ps.tci：综合收益总额", "理杏仁 ps.tciatshaoehopc：归属于母公司股东及其他权益持有者的综合收益总额", "理杏仁 ps.tciatoshopc：归属于母公司普通股股东的综合收益总额", "理杏仁 ps.tciatmsh：归属于少数股东的综合收益总额", "理杏仁 ps.tciatrnci：可赎回少数股东权益的综合收益", "理杏仁 ps.natooci：其他综合收益的税后净额", "理杏仁 ps.da：分红金额", "理杏仁 ps.da_om：H股分红金额", "理杏仁 ps.ra：回购金额", "理杏仁 ps.nfaci：手续费及佣金净收入", "理杏仁 ps.ep：已赚保费", "理杏仁 ps.tas：税金及附加", "理杏仁 ps.oail：其他资产减值损失", "理杏仁 ps.nfifb：经纪业务净收入", "理杏仁 ps.nfifib：投资银行业务净收入", "理杏仁 ps.nfifam：资产管理业务净收入", "理杏仁 ps.oic：其他收益", "理杏仁 ps.ei：汇兑收益", "理杏仁 ps.adi：资产处置收益", "理杏仁 ps.ir：保险服务收入", "理杏仁 ps.iifb：银行业务利息收入", "理杏仁 ps.nbii：非银行业务利息收入", "理杏仁 ps.nifaci：非保险业务手续费及佣金收入", "理杏仁 ps.s：退保金", "理杏仁 ps.ce：保险合同赔付支出", "理杏仁 ps.crcfri：摊回保险合同赔付支出", "理杏仁 ps.iiicr：提取保险责任准备金净额", "理杏仁 ps.irrcfri：摊回保险责任准备金", "理杏仁 ps.phdrfpip：保单红利支出", "理杏仁 ps.rie：分保费用", "理杏仁 ps.faceoio：保险业务手续费及佣金支出", "理杏仁 ps.ise：保险服务费用", "理杏仁 ps.aoripp：分出保费的分摊", "理杏仁 ps.arfri：摊回保险服务费用", "理杏仁 ps.iifefici：承保财务损益", "理杏仁 ps.nrifefrich：分出再保险财务损益", "理杏仁 ps.iefb：银行业务利息支出", "理杏仁 ps.nbie：非银行业务利息支出", "理杏仁 ps.niface：非保险业务手续费及佣金支出", "理杏仁 ps.ercfri：摊回分保费用", "理杏仁 ps.poe：物业经营开支", "理杏仁 ps.mpf：管理人费用", "理杏仁 ps.npi：物业收入净额", "理杏仁 ps.twuh：与基金单位持有人交易", "理杏仁 ps.tda：可供分派总金额(调整后)", "理杏仁 ps.dtuh：分配给基金持有人", "审计意见(理杏仁 auditOpinionType)"],
-         'prime_keys': [0, 1, 2]
+        {'columns':    ["ts_code", "end_date", "period", "cumulative", "currency", "source", "filing_date", "fiscal_year", "fiscal_year_reported", "revenue", "oper_cost", "gross_profit", "rd_exp", "sga_expense", "operating_expense", "cost_and_expense", "interest_income", "interest_expense", "da", "ebitda", "ebit", "operating_income", "other_income", "total_profit", "income_tax", "continued_net_profit", "n_income_attr_p", "basic_eps", "diluted_eps", "shares_out", "shares_out_dil", "admin_exp", "sell_exp", "other_expenses", "net_interest_income", "non_oper_income_ex_int", "discontinued_net_profit", "other_adj_net_income", "net_income_deductions", "bottom_line_net_income", "ps_oi", "ps_ii", "ps_faci", "ps_or", "ps_ie", "ps_face", "ps_fe", "ps_nfceg", "ps_sbcc", "ps_iifaajv", "ps_iifa", "ps_iifjv", "ps_ivi", "ps_ciofv", "ps_fvcoip", "ps_ailor", "ps_cilor", "ps_ooi", "ps_ooe", "ps_npatshaoehopc", "ps_npatmsh", "ps_adddicwrornci", "ps_nonifrs_op", "ps_nonifrs_opatoehopc", "ps_tci", "ps_tciatshaoehopc", "ps_tciatoshopc", "ps_tciatmsh", "ps_tciatrnci", "ps_natooci", "ps_da", "ps_da_om", "ps_ra", "ps_nfaci", "ps_ep", "ps_tas", "ps_oail", "ps_nfifb", "ps_nfifib", "ps_nfifam", "ps_oic", "ps_ei", "ps_adi", "ps_ir", "ps_iifb", "ps_nbii", "ps_nifaci", "ps_s", "ps_ce", "ps_crcfri", "ps_iiicr", "ps_irrcfri", "ps_phdrfpip", "ps_rie", "ps_faceoio", "ps_ise", "ps_aoripp", "ps_arfri", "ps_iifefici", "ps_nrifefrich", "ps_iefb", "ps_nbie", "ps_niface", "ps_ercfri", "ps_poe", "ps_mpf", "ps_npi", "ps_twuh", "ps_tda", "ps_dtuh", "audit_opinion"],
+         'dtypes':     ["varchar(20)", "date", "varchar(2)", "tinyint", "varchar(4)", "varchar(10)", "date", "varchar(4)", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "varchar(60)"],
+         'remarks':    ["股票代码", "报告期(实际截止日)", "期别(理杏仁按 reportType：Q1–Q4，半年 H1 / H2；FMP：Q1–Q4 / Y)", "累计(1 年初累计 / 0 只含本期)", "报告币种(金额均为原币)", "来源(lixingren / fmp，各占一行)", "提交日期", "财年(Compustat：年报 1–5 月结账记前一年，6–12 月记当年)", "公司自报财年(FMP fiscalYear，理杏仁不给)", "营业收入", "营业成本", "毛利润", "研发费用", "销售管理费用", "运营费用", "总成本费用", "利息收入", "利息支出", "折旧摊销", "EBITDA", "EBIT", "营业利润", "其他非营业净收益", "税前利润", "所得税", "持续经营净利润", "净利润", "EPS", "稀释EPS", "加权股数", "稀释加权股数", "管理费用(G&A)", "销售费用(S&M)", "其他营业费用", "净利息收入", "非营业收益(不含利息)", "终止经营净利润", "净利润其他调整", "净利润扣减项", "最终净利润(bottom line)", "理杏仁 ps.oi：营业收入", "理杏仁 ps.ii：利息收入", "理杏仁 ps.faci：手续费及佣金收入", "理杏仁 ps.or：其他收入", "理杏仁 ps.ie：利息支出", "理杏仁 ps.face：手续费及佣金支出", "理杏仁 ps.fe：财务费用", "理杏仁 ps.nfceg：外币兑换净收益", "理杏仁 ps.sbcc：股份酬金成本", "理杏仁 ps.iifaajv：对联营企业及合营企业的投资收益", "理杏仁 ps.iifa：对联营公司的投资收益", "理杏仁 ps.iifjv：对合营企业的投资收益", "理杏仁 ps.ivi：投资收益", "理杏仁 ps.ciofv：公允价值变动收益", "理杏仁 ps.fvcoip：投资物业公允值变动", "理杏仁 ps.ailor：资产减值损失", "理杏仁 ps.cilor：信用减值损失", "理杏仁 ps.ooi：其他业务收入", "理杏仁 ps.ooe：其他业务成本", "理杏仁 ps.npatshaoehopc：归属于母公司股东及其他权益持有者的净利润", "理杏仁 ps.npatmsh：少数股东损益", "理杏仁 ps.adddicwrornci：可赎回少数股东权益利息及回购视同股利分配", "理杏仁 ps.nonifrs_op：非国际公认会计准则净利润", "理杏仁 ps.nonifrs_opatoehopc：非国际公认会计准则归属于母公司股东净利润", "理杏仁 ps.tci：综合收益总额", "理杏仁 ps.tciatshaoehopc：归属于母公司股东及其他权益持有者的综合收益总额", "理杏仁 ps.tciatoshopc：归属于母公司普通股股东的综合收益总额", "理杏仁 ps.tciatmsh：归属于少数股东的综合收益总额", "理杏仁 ps.tciatrnci：可赎回少数股东权益的综合收益", "理杏仁 ps.natooci：其他综合收益的税后净额", "理杏仁 ps.da：分红金额", "理杏仁 ps.da_om：H股分红金额", "理杏仁 ps.ra：回购金额", "理杏仁 ps.nfaci：手续费及佣金净收入", "理杏仁 ps.ep：已赚保费", "理杏仁 ps.tas：税金及附加", "理杏仁 ps.oail：其他资产减值损失", "理杏仁 ps.nfifb：经纪业务净收入", "理杏仁 ps.nfifib：投资银行业务净收入", "理杏仁 ps.nfifam：资产管理业务净收入", "理杏仁 ps.oic：其他收益", "理杏仁 ps.ei：汇兑收益", "理杏仁 ps.adi：资产处置收益", "理杏仁 ps.ir：保险服务收入", "理杏仁 ps.iifb：银行业务利息收入", "理杏仁 ps.nbii：非银行业务利息收入", "理杏仁 ps.nifaci：非保险业务手续费及佣金收入", "理杏仁 ps.s：退保金", "理杏仁 ps.ce：保险合同赔付支出", "理杏仁 ps.crcfri：摊回保险合同赔付支出", "理杏仁 ps.iiicr：提取保险责任准备金净额", "理杏仁 ps.irrcfri：摊回保险责任准备金", "理杏仁 ps.phdrfpip：保单红利支出", "理杏仁 ps.rie：分保费用", "理杏仁 ps.faceoio：保险业务手续费及佣金支出", "理杏仁 ps.ise：保险服务费用", "理杏仁 ps.aoripp：分出保费的分摊", "理杏仁 ps.arfri：摊回保险服务费用", "理杏仁 ps.iifefici：承保财务损益", "理杏仁 ps.nrifefrich：分出再保险财务损益", "理杏仁 ps.iefb：银行业务利息支出", "理杏仁 ps.nbie：非银行业务利息支出", "理杏仁 ps.niface：非保险业务手续费及佣金支出", "理杏仁 ps.ercfri：摊回分保费用", "理杏仁 ps.poe：物业经营开支", "理杏仁 ps.mpf：管理人费用", "理杏仁 ps.npi：物业收入净额", "理杏仁 ps.twuh：与基金单位持有人交易", "理杏仁 ps.tda：可供分派总金额(调整后)", "理杏仁 ps.dtuh：分配给基金持有人", "审计意见(理杏仁 auditOpinionType)"],
+         'prime_keys': [0, 1, 2, 3, 4, 5]
          },
 
     'hk_balance':  # 港股：us_balance 的列(理杏仁能对上的科目填进去) + 理杏仁 bs.* 其余科目(列名 bs_代码)
-        {'columns':    ["ts_code", "end_date", "period", "period_end", "filing_date", "fiscal_year", "currency", "cash", "st_investments", "cash_and_st_inv", "net_receivables", "inventories", "oth_cur_assets", "total_cur_assets", "ppe_net", "goodwill", "intan_assets", "lt_investments", "defer_tax_assets", "oth_nca", "total_nca", "total_assets", "acct_payable", "st_debt", "deferred_revenue", "oth_cur_liab", "total_cur_liab", "lt_debt", "oth_ncl", "total_ncl", "total_liab", "common_stock", "retained_earnings", "oth_comp_income", "total_hldr_eqy_exc_min_int", "minority_int", "total_liab_hldr_eqy", "total_debt", "net_debt", "accounts_receiv", "oth_receiv", "prepayment", "goodwill_intang", "total_invest", "oth_assets", "accrued_exp", "oth_payable", "total_payable", "taxes_payable", "lease_liab_cur", "lease_liab_ncur", "lease_liab", "defer_rev_ncur", "defer_tax_liab_ncur", "oth_liab", "preferred_stock", "cap_rese", "treasury_stock", "oth_eqt_tools", "total_equity", "bs_claatc", "bs_lcabbapbd", "bs_lcabb", "bs_cpbd", "bs_nr", "bs_rf", "bs_tr", "bs_cca", "bs_clr", "bs_cahfs", "bs_cdfa", "bs_std", "bs_osti", "bs_cfiaac", "bs_cfiafvtpol", "bs_cfiafvtoci", "bs_cpdoraoa", "bs_ltd", "bs_nclaatc", "bs_ncpbd", "bs_lur", "bs_roua", "bs_ba", "bs_oaga", "bs_cip", "bs_pi", "bs_iiaajv", "bs_iia", "bs_iijv", "bs_ncca", "bs_nclr", "bs_ncahfs", "bs_ncdfa", "bs_ncfiaac", "bs_ncfiafvtpol", "bs_ncfiafvtoci", "bs_ltar", "bs_ncpdoraoa", "bs_stpl", "bs_stbp", "bs_otp", "bs_np", "bs_didwioy", "bs_stlcofcb", "bs_stdfl", "bs_stsn", "bs_stflafvtpol", "bs_stafcrdaoraol", "bs_ltpl", "bs_ltdi", "bs_sn", "bs_bp", "bs_lcorcps", "bs_ltlcofcb", "bs_ltdfl", "bs_ltflafvtpol", "bs_ltafcrdaoraol", "bs_spa", "bs_pcsioei", "bs_r", "bs_rr", "bs_ors", "bs_surr", "bs_shfsas", "bs_ecocb", "bs_tetoshopc", "bs_rnci", "bs_ep_stn", "bs_tsc", "bs_bwbaofi", "bs_pm", "bs_pwbaofi", "bs_fahursa", "bs_laatc", "bs_hkgcoi", "bs_dfa", "bs_dfiafvtpol", "bs_fiafvtpol", "bs_fiaac", "bs_diafvtoci", "bs_deiafvtoci", "bs_oa", "bs_bfcb", "bs_dfbaofi", "bs_pfbaofi", "bs_cd", "bs_hkcnic", "bs_fasurpa", "bs_dfl", "bs_flafvtpol", "bs_dflafvtpol", "bs_dsi", "bs_ol", "bs_choboc", "bs_sr", "bs_dhoboc", "bs_ma", "bs_rfd", "bs_ltei", "bs_rei", "bs_ahfs", "bs_stfip", "bs_tfl", "bs_stoa", "bs_ssoa", "bs_sawp", "bs_intp", "bs_al", "bs_pr", "bs_ir", "bs_rir", "bs_uprrfri", "bs_crrfri", "bs_lirrfri", "bs_lthirrfri", "bs_niipl", "bs_crorir", "bs_phpl", "bs_td", "bs_htmi", "bs_sd", "bs_saa", "bs_afc", "bs_pria", "bs_facp", "bs_rip", "bs_cp", "bs_phdp", "bs_phd", "bs_icr", "bs_uepr", "bs_cr", "bs_lir", "bs_lthir", "bs_sal", "bs_ncal", "bs_ev", "bs_evolahib", "bs_evolib", "bs_evohib", "bs_uii", "bs_fiafvtoci"],
-         'dtypes':     ["varchar(20)", "date", "varchar(2)", "date", "date", "varchar(4)", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double"],
-         'remarks':    ["股票代码", "报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4/FY 为 12-31)", "报告类型(Q/Y)", "实际截止日", "提交日期", "财年", "报告币种(金额均为原币)", "现金及等价物", "短期投资", "现金及短期投资", "净应收款", "存货", "其他流动资产", "流动资产合计", "固定资产净值", "商誉", "无形资产", "长期投资", "递延税资产", "其他非流动资产", "非流动资产合计", "总资产", "应付账款", "短期借款", "递延收入", "其他流动负债", "流动负债合计", "长期借款", "其他非流动负债", "非流动负债合计", "负债合计", "普通股", "留存收益", "累计其他综合收益", "股东权益", "少数股东权益", "负债及股东权益合计", "总债务", "净债务", "应收账款", "其他应收款", "预付款", "商誉及无形资产", "投资合计", "其他资产", "应计费用", "其他应付款", "应付款合计", "应交税费", "租赁负债(流动)", "租赁负债(非流动)", "租赁负债合计", "递延收入(非流动)", "递延所得税负债(非流动)", "其他负债", "优先股", "资本公积", "库存股", "其他股东权益", "权益合计(含少数股东)", "理杏仁 bs.claatc：发放贷款及垫款(流动)", "理杏仁 bs.lcabbapbd：受限制现金及已抵押存款", "理杏仁 bs.lcabb：受限制货币资金", "理杏仁 bs.cpbd：已抵押银行存款(流动)", "理杏仁 bs.nr：应收票据", "理杏仁 bs.rf：应收款项融资", "理杏仁 bs.tr：可收回之税项", "理杏仁 bs.cca：合同资产(流动)", "理杏仁 bs.clr：租赁应收款项(流动)", "理杏仁 bs.cahfs：持有待售资产(流动)", "理杏仁 bs.cdfa：衍生金融资产(流动)", "理杏仁 bs.std：结构性银行存款", "理杏仁 bs.osti：其他短期投资", "理杏仁 bs.cfiaac：以摊销成本计量的金融投资(流动)", "理杏仁 bs.cfiafvtpol：以公允价值计量且其变动计入损益的金融投资(流动)", "理杏仁 bs.cfiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资(流动)", "理杏仁 bs.cpdoraoa：预付款项、按金、其他应收款及其他资产(流动)", "理杏仁 bs.ltd：定期存款", "理杏仁 bs.nclaatc：发放贷款及垫款(非流动)", "理杏仁 bs.ncpbd：已抵押银行存款(非流动)", "理杏仁 bs.lur：土地使用权", "理杏仁 bs.roua：使用权资产", "理杏仁 bs.ba：生物资产", "理杏仁 bs.oaga：油气资产", "理杏仁 bs.cip：在建工程", "理杏仁 bs.pi：投资物业", "理杏仁 bs.iiaajv：于联营及合资公司之权益", "理杏仁 bs.iia：联营公司投资", "理杏仁 bs.iijv：合营公司投资", "理杏仁 bs.ncca：合同资产(非流动)", "理杏仁 bs.nclr：租赁应收款项(非流动)", "理杏仁 bs.ncahfs：持有待售资产(非流动)", "理杏仁 bs.ncdfa：衍生金融资产(非流动)", "理杏仁 bs.ncfiaac：以摊销成本计量的金融投资(非流动)", "理杏仁 bs.ncfiafvtpol：以公允价值计量且其变动计入损益的金融投资(非流动)", "理杏仁 bs.ncfiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资(非流动)", "理杏仁 bs.ltar：长期应收款", "理杏仁 bs.ncpdoraoa：预付款项、按金、其他应收款及其他资产(非流动)", "理杏仁 bs.stpl：有抵押银行借款(短期)", "理杏仁 bs.stbp：短期应付债券", "理杏仁 bs.otp：其他税项负债", "理杏仁 bs.np：应付票据", "理杏仁 bs.didwioy：一年内到期的递延收益", "理杏仁 bs.stlcofcb：可转换债券(短期)", "理杏仁 bs.stdfl：衍生金融负债(短期)", "理杏仁 bs.stsn：优先票据(短期)", "理杏仁 bs.stflafvtpol：以公允价值计量且其变动计入损益的金融负债(短期)", "理杏仁 bs.stafcrdaoraol：预收款项、已收按金、应计费用、其他应付款及其他负债(短期)", "理杏仁 bs.ltpl：有抵押银行借款(长期)", "理杏仁 bs.ltdi：长期递延收益", "理杏仁 bs.sn：优先票据", "理杏仁 bs.bp：应付债券", "理杏仁 bs.lcorcps：可赎回可换股优先股负债部分", "理杏仁 bs.ltlcofcb：可转换债券(长期)", "理杏仁 bs.ltdfl：衍生金融负债(长期)", "理杏仁 bs.ltflafvtpol：以公允价值计量且其变动计入损益的金融负债(长期)", "理杏仁 bs.ltafcrdaoraol：预收款项、已收按金、应计费用、其他应付款及其他负债(长期)", "理杏仁 bs.spa：股本溢价", "理杏仁 bs.pcsioei：永续债", "理杏仁 bs.r：储备", "理杏仁 bs.rr：专项储备", "理杏仁 bs.ors：其他储备", "理杏仁 bs.surr：盈余公积", "理杏仁 bs.shfsas：股份奖励计划所持股份", "理杏仁 bs.ecocb：可换股债券权益部分", "理杏仁 bs.tetoshopc：归属于母公司普通股股东权益合计", "理杏仁 bs.rnci：可赎回少数股东权益", "理杏仁 bs.ep_stn：员工人数", "理杏仁 bs.tsc：总股数", "理杏仁 bs.bwbaofi：存放同业及其他金融机构款项", "理杏仁 bs.pm：贵金属", "理杏仁 bs.pwbaofi：拆出资金", "理杏仁 bs.fahursa：买入返售金融资产", "理杏仁 bs.laatc：发放贷款及垫款", "理杏仁 bs.hkgcoi：香港政府负债证明书", "理杏仁 bs.dfa：衍生金融资产", "理杏仁 bs.dfiafvtpol：指定以公允价值计量且其变动计入损益的金融投资(HK)", "理杏仁 bs.fiafvtpol：以公允价值计量且其变动计入当期损益的金融投资", "理杏仁 bs.fiaac：以摊余成本计量的金融投资", "理杏仁 bs.diafvtoci：以公允价值计量且其变动计入其他综合收益的债务工具投资", "理杏仁 bs.deiafvtoci：指定为以公允价值计量且其变动计入其他综合收益的权益工具投资", "理杏仁 bs.oa：其他资产", "理杏仁 bs.bfcb：向中央银行借款", "理杏仁 bs.dfbaofi：同业及其他金融机构存放款项", "理杏仁 bs.pfbaofi：拆入资金", "理杏仁 bs.cd：客户存款", "理杏仁 bs.hkcnic：香港纸币流通额", "理杏仁 bs.fasurpa：卖出回购金融资产", "理杏仁 bs.dfl：衍生金融负债", "理杏仁 bs.flafvtpol：以公允价值计量且其变动计入当期损益的金融负债", "理杏仁 bs.dflafvtpol：指定以公允价值计量且其变动计入损益的金融负债(HK)", "理杏仁 bs.dsi：已发行债务证券", "理杏仁 bs.ol：其他负债", "理杏仁 bs.choboc：客户存款(货币资金中)", "理杏仁 bs.sr：结算备付金", "理杏仁 bs.dhoboc：客户备付金", "理杏仁 bs.ma：融出资金", "理杏仁 bs.rfd：存出保证金", "理杏仁 bs.ltei：长期股权投资", "理杏仁 bs.rei：投资性房地产", "理杏仁 bs.ahfs：持有待售资产", "理杏仁 bs.stfip：应付短期融资款", "理杏仁 bs.tfl：交易性金融负债", "理杏仁 bs.stoa：代理买卖证券款", "理杏仁 bs.ssoa：代理承销证券款", "理杏仁 bs.sawp：应付职工薪酬", "理杏仁 bs.intp：应付利息", "理杏仁 bs.al：预计负债", "理杏仁 bs.pr：应收保费", "理杏仁 bs.ir：应收利息", "理杏仁 bs.rir：应收分保账款", "理杏仁 bs.uprrfri：应收分保未到期责任准备金", "理杏仁 bs.crrfri：应收分保未决赔款准备金", "理杏仁 bs.lirrfri：应收分保寿险责任准备金", "理杏仁 bs.lthirrfri：应收分保长期健康险责任准备金", "理杏仁 bs.niipl：质押贷款净增加额", "理杏仁 bs.crorir：应收分保合同准备金", "理杏仁 bs.phpl：保户质押贷款", "理杏仁 bs.td：定期存款", "理杏仁 bs.htmi：持有至到期投资", "理杏仁 bs.sd：存出资本保证金", "理杏仁 bs.saa：独立账户资产", "理杏仁 bs.afc：预收账款", "理杏仁 bs.pria：预收保费", "理杏仁 bs.facp：应付手续费及佣金", "理杏仁 bs.rip：应付分保账款", "理杏仁 bs.cp：应付赔付款", "理杏仁 bs.phdp：应付保单红利", "理杏仁 bs.phd：保户储金及投资款", "理杏仁 bs.icr：保险合同准备金", "理杏仁 bs.uepr：未到期责任准备金", "理杏仁 bs.cr：未决赔款准备金", "理杏仁 bs.lir：寿险责任准备金", "理杏仁 bs.lthir：长期健康险责任准备金", "理杏仁 bs.sal：独立账户负债", "理杏仁 bs.ncal：预计负债(非流动)", "理杏仁 bs.ev：内含价值", "理杏仁 bs.evolahib：寿险及健康险业务内含价值", "理杏仁 bs.evolib：寿险业务内含价值", "理杏仁 bs.evohib：健康险业务内含价值", "理杏仁 bs.uii：已发行基金单位", "理杏仁 bs.fiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资"],
-         'prime_keys': [0, 1, 2]
+        {'columns':    ["ts_code", "end_date", "period", "cumulative", "currency", "source", "filing_date", "fiscal_year", "fiscal_year_reported", "cash", "st_investments", "cash_and_st_inv", "net_receivables", "inventories", "oth_cur_assets", "total_cur_assets", "ppe_net", "goodwill", "intan_assets", "lt_investments", "defer_tax_assets", "oth_nca", "total_nca", "total_assets", "acct_payable", "st_debt", "deferred_revenue", "oth_cur_liab", "total_cur_liab", "lt_debt", "oth_ncl", "total_ncl", "total_liab", "common_stock", "retained_earnings", "oth_comp_income", "total_hldr_eqy_exc_min_int", "minority_int", "total_liab_hldr_eqy", "total_debt", "net_debt", "accounts_receiv", "oth_receiv", "prepayment", "goodwill_intang", "total_invest", "oth_assets", "accrued_exp", "oth_payable", "total_payable", "taxes_payable", "lease_liab_cur", "lease_liab_ncur", "lease_liab", "defer_rev_ncur", "defer_tax_liab_ncur", "oth_liab", "preferred_stock", "cap_rese", "treasury_stock", "oth_eqt_tools", "total_equity", "bs_claatc", "bs_lcabbapbd", "bs_lcabb", "bs_cpbd", "bs_nr", "bs_rf", "bs_tr", "bs_cca", "bs_clr", "bs_cahfs", "bs_cdfa", "bs_std", "bs_osti", "bs_cfiaac", "bs_cfiafvtpol", "bs_cfiafvtoci", "bs_cpdoraoa", "bs_ltd", "bs_nclaatc", "bs_ncpbd", "bs_lur", "bs_roua", "bs_ba", "bs_oaga", "bs_cip", "bs_pi", "bs_iiaajv", "bs_iia", "bs_iijv", "bs_ncca", "bs_nclr", "bs_ncahfs", "bs_ncdfa", "bs_ncfiaac", "bs_ncfiafvtpol", "bs_ncfiafvtoci", "bs_ltar", "bs_ncpdoraoa", "bs_stpl", "bs_stbp", "bs_otp", "bs_np", "bs_didwioy", "bs_stlcofcb", "bs_stdfl", "bs_stsn", "bs_stflafvtpol", "bs_stafcrdaoraol", "bs_ltpl", "bs_ltdi", "bs_sn", "bs_bp", "bs_lcorcps", "bs_ltlcofcb", "bs_ltdfl", "bs_ltflafvtpol", "bs_ltafcrdaoraol", "bs_spa", "bs_pcsioei", "bs_r", "bs_rr", "bs_ors", "bs_surr", "bs_shfsas", "bs_ecocb", "bs_tetoshopc", "bs_rnci", "bs_ep_stn", "bs_tsc", "bs_bwbaofi", "bs_pm", "bs_pwbaofi", "bs_fahursa", "bs_laatc", "bs_hkgcoi", "bs_dfa", "bs_dfiafvtpol", "bs_fiafvtpol", "bs_fiaac", "bs_diafvtoci", "bs_deiafvtoci", "bs_oa", "bs_bfcb", "bs_dfbaofi", "bs_pfbaofi", "bs_cd", "bs_hkcnic", "bs_fasurpa", "bs_dfl", "bs_flafvtpol", "bs_dflafvtpol", "bs_dsi", "bs_ol", "bs_choboc", "bs_sr", "bs_dhoboc", "bs_ma", "bs_rfd", "bs_ltei", "bs_rei", "bs_ahfs", "bs_stfip", "bs_tfl", "bs_stoa", "bs_ssoa", "bs_sawp", "bs_intp", "bs_al", "bs_pr", "bs_ir", "bs_rir", "bs_uprrfri", "bs_crrfri", "bs_lirrfri", "bs_lthirrfri", "bs_niipl", "bs_crorir", "bs_phpl", "bs_td", "bs_htmi", "bs_sd", "bs_saa", "bs_afc", "bs_pria", "bs_facp", "bs_rip", "bs_cp", "bs_phdp", "bs_phd", "bs_icr", "bs_uepr", "bs_cr", "bs_lir", "bs_lthir", "bs_sal", "bs_ncal", "bs_ev", "bs_evolahib", "bs_evolib", "bs_evohib", "bs_uii", "bs_fiafvtoci"],
+         'dtypes':     ["varchar(20)", "date", "varchar(2)", "tinyint", "varchar(4)", "varchar(10)", "date", "varchar(4)", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double"],
+         'remarks':    ["股票代码", "报告期(实际截止日)", "期别(理杏仁按 reportType：Q1–Q4，半年 H1 / H2；FMP：Q1–Q4 / Y)", "累计(1 年初累计 / 0 只含本期)", "报告币种(金额均为原币)", "来源(lixingren / fmp，各占一行)", "提交日期", "财年(Compustat：年报 1–5 月结账记前一年，6–12 月记当年)", "公司自报财年(FMP fiscalYear，理杏仁不给)", "现金及等价物", "短期投资", "现金及短期投资", "净应收款", "存货", "其他流动资产", "流动资产合计", "固定资产净值", "商誉", "无形资产", "长期投资", "递延税资产", "其他非流动资产", "非流动资产合计", "总资产", "应付账款", "短期借款", "递延收入", "其他流动负债", "流动负债合计", "长期借款", "其他非流动负债", "非流动负债合计", "负债合计", "普通股", "留存收益", "累计其他综合收益", "股东权益", "少数股东权益", "负债及股东权益合计", "总债务", "净债务", "应收账款", "其他应收款", "预付款", "商誉及无形资产", "投资合计", "其他资产", "应计费用", "其他应付款", "应付款合计", "应交税费", "租赁负债(流动)", "租赁负债(非流动)", "租赁负债合计", "递延收入(非流动)", "递延所得税负债(非流动)", "其他负债", "优先股", "资本公积", "库存股", "其他股东权益", "权益合计(含少数股东)", "理杏仁 bs.claatc：发放贷款及垫款(流动)", "理杏仁 bs.lcabbapbd：受限制现金及已抵押存款", "理杏仁 bs.lcabb：受限制货币资金", "理杏仁 bs.cpbd：已抵押银行存款(流动)", "理杏仁 bs.nr：应收票据", "理杏仁 bs.rf：应收款项融资", "理杏仁 bs.tr：可收回之税项", "理杏仁 bs.cca：合同资产(流动)", "理杏仁 bs.clr：租赁应收款项(流动)", "理杏仁 bs.cahfs：持有待售资产(流动)", "理杏仁 bs.cdfa：衍生金融资产(流动)", "理杏仁 bs.std：结构性银行存款", "理杏仁 bs.osti：其他短期投资", "理杏仁 bs.cfiaac：以摊销成本计量的金融投资(流动)", "理杏仁 bs.cfiafvtpol：以公允价值计量且其变动计入损益的金融投资(流动)", "理杏仁 bs.cfiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资(流动)", "理杏仁 bs.cpdoraoa：预付款项、按金、其他应收款及其他资产(流动)", "理杏仁 bs.ltd：定期存款", "理杏仁 bs.nclaatc：发放贷款及垫款(非流动)", "理杏仁 bs.ncpbd：已抵押银行存款(非流动)", "理杏仁 bs.lur：土地使用权", "理杏仁 bs.roua：使用权资产", "理杏仁 bs.ba：生物资产", "理杏仁 bs.oaga：油气资产", "理杏仁 bs.cip：在建工程", "理杏仁 bs.pi：投资物业", "理杏仁 bs.iiaajv：于联营及合资公司之权益", "理杏仁 bs.iia：联营公司投资", "理杏仁 bs.iijv：合营公司投资", "理杏仁 bs.ncca：合同资产(非流动)", "理杏仁 bs.nclr：租赁应收款项(非流动)", "理杏仁 bs.ncahfs：持有待售资产(非流动)", "理杏仁 bs.ncdfa：衍生金融资产(非流动)", "理杏仁 bs.ncfiaac：以摊销成本计量的金融投资(非流动)", "理杏仁 bs.ncfiafvtpol：以公允价值计量且其变动计入损益的金融投资(非流动)", "理杏仁 bs.ncfiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资(非流动)", "理杏仁 bs.ltar：长期应收款", "理杏仁 bs.ncpdoraoa：预付款项、按金、其他应收款及其他资产(非流动)", "理杏仁 bs.stpl：有抵押银行借款(短期)", "理杏仁 bs.stbp：短期应付债券", "理杏仁 bs.otp：其他税项负债", "理杏仁 bs.np：应付票据", "理杏仁 bs.didwioy：一年内到期的递延收益", "理杏仁 bs.stlcofcb：可转换债券(短期)", "理杏仁 bs.stdfl：衍生金融负债(短期)", "理杏仁 bs.stsn：优先票据(短期)", "理杏仁 bs.stflafvtpol：以公允价值计量且其变动计入损益的金融负债(短期)", "理杏仁 bs.stafcrdaoraol：预收款项、已收按金、应计费用、其他应付款及其他负债(短期)", "理杏仁 bs.ltpl：有抵押银行借款(长期)", "理杏仁 bs.ltdi：长期递延收益", "理杏仁 bs.sn：优先票据", "理杏仁 bs.bp：应付债券", "理杏仁 bs.lcorcps：可赎回可换股优先股负债部分", "理杏仁 bs.ltlcofcb：可转换债券(长期)", "理杏仁 bs.ltdfl：衍生金融负债(长期)", "理杏仁 bs.ltflafvtpol：以公允价值计量且其变动计入损益的金融负债(长期)", "理杏仁 bs.ltafcrdaoraol：预收款项、已收按金、应计费用、其他应付款及其他负债(长期)", "理杏仁 bs.spa：股本溢价", "理杏仁 bs.pcsioei：永续债", "理杏仁 bs.r：储备", "理杏仁 bs.rr：专项储备", "理杏仁 bs.ors：其他储备", "理杏仁 bs.surr：盈余公积", "理杏仁 bs.shfsas：股份奖励计划所持股份", "理杏仁 bs.ecocb：可换股债券权益部分", "理杏仁 bs.tetoshopc：归属于母公司普通股股东权益合计", "理杏仁 bs.rnci：可赎回少数股东权益", "理杏仁 bs.ep_stn：员工人数", "理杏仁 bs.tsc：总股数", "理杏仁 bs.bwbaofi：存放同业及其他金融机构款项", "理杏仁 bs.pm：贵金属", "理杏仁 bs.pwbaofi：拆出资金", "理杏仁 bs.fahursa：买入返售金融资产", "理杏仁 bs.laatc：发放贷款及垫款", "理杏仁 bs.hkgcoi：香港政府负债证明书", "理杏仁 bs.dfa：衍生金融资产", "理杏仁 bs.dfiafvtpol：指定以公允价值计量且其变动计入损益的金融投资(HK)", "理杏仁 bs.fiafvtpol：以公允价值计量且其变动计入当期损益的金融投资", "理杏仁 bs.fiaac：以摊余成本计量的金融投资", "理杏仁 bs.diafvtoci：以公允价值计量且其变动计入其他综合收益的债务工具投资", "理杏仁 bs.deiafvtoci：指定为以公允价值计量且其变动计入其他综合收益的权益工具投资", "理杏仁 bs.oa：其他资产", "理杏仁 bs.bfcb：向中央银行借款", "理杏仁 bs.dfbaofi：同业及其他金融机构存放款项", "理杏仁 bs.pfbaofi：拆入资金", "理杏仁 bs.cd：客户存款", "理杏仁 bs.hkcnic：香港纸币流通额", "理杏仁 bs.fasurpa：卖出回购金融资产", "理杏仁 bs.dfl：衍生金融负债", "理杏仁 bs.flafvtpol：以公允价值计量且其变动计入当期损益的金融负债", "理杏仁 bs.dflafvtpol：指定以公允价值计量且其变动计入损益的金融负债(HK)", "理杏仁 bs.dsi：已发行债务证券", "理杏仁 bs.ol：其他负债", "理杏仁 bs.choboc：客户存款(货币资金中)", "理杏仁 bs.sr：结算备付金", "理杏仁 bs.dhoboc：客户备付金", "理杏仁 bs.ma：融出资金", "理杏仁 bs.rfd：存出保证金", "理杏仁 bs.ltei：长期股权投资", "理杏仁 bs.rei：投资性房地产", "理杏仁 bs.ahfs：持有待售资产", "理杏仁 bs.stfip：应付短期融资款", "理杏仁 bs.tfl：交易性金融负债", "理杏仁 bs.stoa：代理买卖证券款", "理杏仁 bs.ssoa：代理承销证券款", "理杏仁 bs.sawp：应付职工薪酬", "理杏仁 bs.intp：应付利息", "理杏仁 bs.al：预计负债", "理杏仁 bs.pr：应收保费", "理杏仁 bs.ir：应收利息", "理杏仁 bs.rir：应收分保账款", "理杏仁 bs.uprrfri：应收分保未到期责任准备金", "理杏仁 bs.crrfri：应收分保未决赔款准备金", "理杏仁 bs.lirrfri：应收分保寿险责任准备金", "理杏仁 bs.lthirrfri：应收分保长期健康险责任准备金", "理杏仁 bs.niipl：质押贷款净增加额", "理杏仁 bs.crorir：应收分保合同准备金", "理杏仁 bs.phpl：保户质押贷款", "理杏仁 bs.td：定期存款", "理杏仁 bs.htmi：持有至到期投资", "理杏仁 bs.sd：存出资本保证金", "理杏仁 bs.saa：独立账户资产", "理杏仁 bs.afc：预收账款", "理杏仁 bs.pria：预收保费", "理杏仁 bs.facp：应付手续费及佣金", "理杏仁 bs.rip：应付分保账款", "理杏仁 bs.cp：应付赔付款", "理杏仁 bs.phdp：应付保单红利", "理杏仁 bs.phd：保户储金及投资款", "理杏仁 bs.icr：保险合同准备金", "理杏仁 bs.uepr：未到期责任准备金", "理杏仁 bs.cr：未决赔款准备金", "理杏仁 bs.lir：寿险责任准备金", "理杏仁 bs.lthir：长期健康险责任准备金", "理杏仁 bs.sal：独立账户负债", "理杏仁 bs.ncal：预计负债(非流动)", "理杏仁 bs.ev：内含价值", "理杏仁 bs.evolahib：寿险及健康险业务内含价值", "理杏仁 bs.evolib：寿险业务内含价值", "理杏仁 bs.evohib：健康险业务内含价值", "理杏仁 bs.uii：已发行基金单位", "理杏仁 bs.fiafvtoci：以公允价值计量且其变动计入其他综合收益的金融投资"],
+         'prime_keys': [0, 1, 2, 3, 4, 5]
          },
 
     'hk_mainbz':  # 港股营收构成(理杏仁 operation-revenue-constitution)：按业务 / 按地区两棵树，列名对齐 A 股 fina_mainbz
-        {'columns':    ['ts_code', 'end_date', 'bz_parent', 'bz_item', 'period_end', 'ann_date',
+        {'columns':    ['ts_code', 'end_date', 'bz_parent', 'bz_item', 'period', 'cumulative', 'fiscal_year', 'ann_date',
                         'bz_sales', 'bz_cost', 'gross_margin', 'curr_type'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(100)', 'varchar(100)', 'date', 'date',
+         'dtypes':     ['varchar(20)', 'date', 'varchar(100)', 'varchar(100)', 'varchar(2)', 'tinyint', 'varchar(4)', 'date',
                         'double', 'double', 'float', 'varchar(6)'],
-         'remarks':    ['股票代码', '报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4 为 12-31)', '父项(按業務類型分 / 按地區分；合計行记它自己)',
-                        '项目名称(繁体，接口原文)', '实际截止日(接口的 date，12-30 这类近似日)', '公告日期',
+         'remarks':    ['股票代码', '报告期(实际截止日，接口的 date)', '父项(按業務類型分 / 按地區分；合計行记它自己)',
+                        '项目名称(繁体，接口原文)', '期别(同 hk_income 同一截止日)', '累计(全为 1，年初累计)', '财年(同 hk_income)', '公告日期',
                         '收入', '成本', '毛利率', '货币'],
          'prime_keys': [0, 1, 2, 3]},
 
@@ -1162,7 +1162,7 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]},
 
     'us_balance':
-        {'columns':    ['ts_code', 'end_date', 'period', 'period_end', 'filing_date', 'fiscal_year', 'currency',
+        {'columns':    ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'filing_date', 'fiscal_year', 'fiscal_year_reported',
                         'cash', 'st_investments', 'cash_and_st_inv',
                         'net_receivables', 'inventories', 'oth_cur_assets', 'total_cur_assets',
                         'ppe_net', 'goodwill', 'intan_assets', 'lt_investments',
@@ -1179,7 +1179,7 @@ TABLE_SCHEMA = {
                         'accrued_exp', 'oth_payable', 'total_payable', 'taxes_payable',
                         'lease_liab_cur', 'lease_liab_ncur', 'lease_liab', 'defer_rev_ncur', 'defer_tax_liab_ncur',
                         'oth_liab', 'preferred_stock', 'cap_rese', 'treasury_stock', 'oth_eqt_tools', 'total_equity'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'date', 'date', 'varchar(4)', 'varchar(4)',
+         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'date', 'varchar(4)', 'varchar(4)',
                         'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
@@ -1196,7 +1196,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double'],
-         'remarks':    ['股票代码', '报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4/FY 为 12-31)', '报告类型(Q/Y)', '实际截止日', '提交日期', '财年', '报告币种(金额均为原币)',
+         'remarks':    ['股票代码', '报告期(实际截止日)', '期别(FMP 的 period：Q1–Q4，FY 记 Y；半年报公司只有 Q2 / Q4，是半年值)', '累计(1 年初累计 / 0 只含本期；季度 0，年度 1)', '报告币种(金额均为原币)', '来源(fmp)', '提交日期', '财年(Compustat：年报 1–5 月结账记前一年，6–12 月记当年)', '公司自报财年(FMP fiscalYear)',
                         '现金及等价物', '短期投资', '现金及短期投资',
                         '净应收款', '存货', '其他流动资产', '流动资产合计',
                         '固定资产净值', '商誉', '无形资产', '长期投资',
@@ -1213,10 +1213,10 @@ TABLE_SCHEMA = {
                         '应计费用', '其他应付款', '应付款合计', '应交税费',
                         '租赁负债(流动)', '租赁负债(非流动)', '租赁负债合计', '递延收入(非流动)', '递延所得税负债(非流动)',
                         '其他负债', '优先股', '资本公积', '库存股', '其他股东权益', '权益合计(含少数股东)'],
-         'prime_keys': [0, 1, 2]},
+         'prime_keys': [0, 1, 2, 3, 4, 5]},
 
     'us_cashflow':
-        {'columns':    ['ts_code', 'end_date', 'period', 'period_end', 'filing_date', 'fiscal_year', 'currency',
+        {'columns':    ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'filing_date', 'fiscal_year', 'fiscal_year_reported',
                         'net_income', 'da', 'deferred_tax', 'sbc',
                         'chg_working_capital', 'other_non_cash', 'n_cashflow_act',
                         'capex', 'acquisitions', 'purchases_inv', 'c_disp_withdrwl_invest',
@@ -1229,7 +1229,7 @@ TABLE_SCHEMA = {
                         'st_debt_issuance_net', 'lt_debt_issuance_net', 'stock_issuance', 'stock_repurchase',
                         'stock_issuance_net', 'pref_stock_issuance_net', 'div_paid_common', 'div_paid_pref',
                         'cash_begin'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'date', 'date', 'varchar(4)', 'varchar(4)',
+         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'date', 'varchar(4)', 'varchar(4)',
                         'double', 'double', 'double', 'double',
                         'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
@@ -1242,7 +1242,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
                         'double'],
-         'remarks':    ['股票代码', '报告期(与 A 股同义：财年第 N 季记为 N 季末，Q4/FY 为 12-31)', '报告类型(Q/Y)', '实际截止日', '提交日期', '财年', '报告币种(金额均为原币)',
+         'remarks':    ['股票代码', '报告期(实际截止日)', '期别(FMP 的 period：Q1–Q4，FY 记 Y；半年报公司只有 Q2 / Q4，是半年值)', '累计(1 年初累计 / 0 只含本期；季度 0，年度 1)', '报告币种(金额均为原币)', '来源(fmp)', '提交日期', '财年(Compustat：年报 1–5 月结账记前一年，6–12 月记当年)', '公司自报财年(FMP fiscalYear)',
                         '净利润', '折旧摊销', '递延所得税', '股权激励',
                         '营运资本变动', '其他非现金项目', '经营活动现金流',
                         '资本支出(购建固定资产)', '并购净支出', '购入投资', '出售/到期投资',
@@ -1255,7 +1255,7 @@ TABLE_SCHEMA = {
                         '短期债务净发行', '长期债务净发行', '普通股发行', '普通股回购',
                         '普通股净发行', '优先股净发行', '普通股股息', '优先股股息',
                         '期初现金'],
-         'prime_keys': [0, 1, 2]},
+         'prime_keys': [0, 1, 2, 3, 4, 5]},
 
     'hk_us_indicators':  # 行情列在日线表里、复权因子在 us_stock_adj_factor，不重复存；total_share = total_mv / 本地日线收盘价。Sharadar(daily)填 total_mv 及之后的估值列，FMP 只填 total_mv；流通、换手等 tushare
         {'columns':    ['ts_code', 'trade_date', 'turnover_ratio', 'free_share', 'total_share', 'free_mv', 'total_mv',
@@ -1461,7 +1461,7 @@ TABLE_SCHEMA = {
          },
 
     'income':  # 上市公司利润表
-        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'report_type', 'comp_type',
+        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'period', 'cumulative', 'currency', 'source', 'report_type', 'comp_type',
                         'end_type', 'basic_eps', 'diluted_eps', 'total_revenue', 'revenue',
                         'int_income', 'prem_earned', 'comm_income', 'n_commis_income', 'n_oth_income',
                         'n_oth_b_income', 'prem_income', 'out_prem', 'une_prem_reser', 'reins_income',
@@ -1483,8 +1483,10 @@ TABLE_SCHEMA = {
                         'capit_comstock_div', 'net_after_nr_lp_correct', 'credit_impa_loss',
                         'net_expo_hedging_benefits', 'oth_impair_loss_assets', 'total_opcost',
                         'amodcost_fin_assets', 'oth_income', 'asset_disp_income',
-                        'continued_net_profit', 'end_net_profit'],
-         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(4)', 'varchar(6)', 'varchar(6)', 'varchar(6)',
+                        'continued_net_profit', 'end_net_profit', 'fiscal_year'],
+         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(4)',
+                        'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)',
+                        'varchar(6)', 'varchar(6)', 'varchar(6)',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
@@ -1495,8 +1497,10 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
-                        'double', 'double', 'double', 'double', 'double', 'double'],
-         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标识', '报告类型 见底部表',
+                        'double', 'double', 'double', 'double', 'double', 'double', 'varchar(4)'],
+         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标识',
+                        '期别(来自哪份报告：Q1 一季报 / H1 中报 / Q3 三季报 / Y 年报)', '累计(1 年初累计 / 0 只含本期；A 股全为 1)', '币种(CNY)', '来源(tushare)',
+                        '报告类型 见底部表',
                         '公司类型(1一般工商业2银行3保险4证券)', '报告期类型', '基本每股收益', '稀释每股收益',
                         '营业总收入', '营业收入', '利息收入', '已赚保费', '手续费及佣金收入', '手续费及佣金净收入',
                         '其他经营净收益', '加:其他业务净收益', '保险业务收入', '减:分出保费',
@@ -1517,12 +1521,12 @@ TABLE_SCHEMA = {
                         '应付优先股股利', '应付普通股股利', '转作股本的普通股股利',
                         '扣除非经常性损益后的净利润(更正前)', '信用减值损失', '净敞口套期收益',
                         '其他资产减值损失', '营业总成本(二)', '以摊余成本计量的金融资产终止确认收益',
-                        '其他收益', '资产处置收益', '持续经营净利润', '终止经营净利润'],
-         'prime_keys': [0, 1, 2, 3, 4]
+                        '其他收益', '资产处置收益', '持续经营净利润', '终止经营净利润', '财年'],
+         'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7, 8]
          },
 
     'balance':  # 上市公司资产负债表
-        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'report_type', 'comp_type',
+        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'period', 'cumulative', 'currency', 'source', 'report_type', 'comp_type',
                         'end_type', 'total_share', 'cap_rese', 'undistr_porfit', 'surplus_rese',
                         'special_rese', 'money_cap', 'trad_asset', 'notes_receiv', 'accounts_receiv',
                         'oth_receiv', 'prepayment', 'div_receiv', 'int_receiv', 'inventories',
@@ -1560,8 +1564,10 @@ TABLE_SCHEMA = {
                         'debt_invest', 'oth_debt_invest', 'oth_eq_invest', 'oth_illiq_fin_assets',
                         'oth_eq_ppbond', 'receiv_financing', 'use_right_assets', 'lease_liab',
                         'contract_assets', 'contract_liab', 'accounts_receiv_bill', 'accounts_pay',
-                        'oth_rcv_total', 'fix_assets_total'],
-         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(2)', 'varchar(10)', 'varchar(10)',
+                        'oth_rcv_total', 'fix_assets_total', 'fiscal_year'],
+         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(2)',
+                        'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)',
+                        'varchar(10)', 'varchar(10)',
                         'varchar(10)', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
@@ -1580,8 +1586,10 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
-                        'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double'],
-         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标识', '报表类型', '公司类型', '报告期类型',
+                        'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double', 'varchar(4)'],
+         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标识',
+                        '期别(来自哪份报告：Q1 一季报 / H1 中报 / Q3 三季报 / Y 年报，值为期末时点)', '累计(1 年初累计 / 0 只含本期；A 股全为 1)', '币种(CNY)', '来源(tushare)',
+                        '报表类型', '公司类型', '报告期类型',
                         '期末总股本', '资本公积金', '未分配利润', '盈余公积金', '专项储备', '货币资金',
                         '交易性金融资产', '应收票据', '应收账款', '其他应收款', '预付款项', '应收股利',
                         '应收利息', '存货', '长期待摊费用', '一年内到期的非流动资产', '结算备付金', '拆出资金',
@@ -1613,12 +1621,12 @@ TABLE_SCHEMA = {
                         '其他应付款(合计)(元)', '长期应付款(合计)(元)', '债权投资(元)', '其他债权投资(元)',
                         '其他权益工具投资(元)', '其他非流动金融资产(元)', '其他权益工具:永续债(元)',
                         '应收款项融资', '使用权资产', '租赁负债', '合同资产', '合同负债', '应收票据及应收账款',
-                        '应付票据及应付账款', '其他应收款(合计)(元)', '固定资产(合计)(元)'],
-         'prime_keys': [0, 1, 2, 3, 4]
+                        '应付票据及应付账款', '其他应收款(合计)(元)', '固定资产(合计)(元)', '财年'],
+         'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7, 8]
          },
 
     'cashflow':  # 上市公司现金流量表
-        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'comp_type', 'report_type',
+        {'columns':    ['ts_code', 'end_date', 'ann_date', 'f_ann_date', 'update_flag', 'period', 'cumulative', 'currency', 'source', 'comp_type', 'report_type',
                         'end_type', 'net_profit', 'finan_exp', 'c_fr_sale_sg', 'recp_tax_rends',
                         'n_depos_incr_fi', 'n_incr_loans_cb', 'n_inc_borr_oth_fi',
                         'prem_fr_orig_contr', 'n_incr_insured_dep', 'n_reinsur_prem',
@@ -1647,8 +1655,10 @@ TABLE_SCHEMA = {
                         'conv_copbonds_due_within_1y', 'fa_fnc_leases', 'im_n_incr_cash_equ',
                         'net_dism_capital_add', 'net_cash_rece_sec', 'credit_impa_loss',
                         'use_right_asset_dep', 'oth_loss_asset', 'end_bal_cash', 'beg_bal_cash',
-                        'end_bal_cash_equ', 'beg_bal_cash_equ'],
-         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(2)', 'varchar(10)', 'varchar(10)',
+                        'end_bal_cash_equ', 'beg_bal_cash_equ', 'fiscal_year'],
+         'dtypes':     ['varchar(9)', 'date', 'date', 'date', 'varchar(2)',
+                        'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)',
+                        'varchar(10)', 'varchar(10)',
                         'varchar(10)', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
@@ -1660,8 +1670,10 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
-                        'double', 'double', 'double'],
-         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标志(1最新)', '公司类型', '报表类型', '报告期类型',
+                        'double', 'double', 'double', 'varchar(4)'],
+         'remarks':    ['证券代码', '报告期', '公告日期', '实际公告日期', '更新标志(1最新)',
+                        '期别(来自哪份报告：Q1 一季报 / H1 中报 / Q3 三季报 / Y 年报)', '累计(1 年初累计 / 0 只含本期；A 股全为 1)', '币种(CNY)', '来源(tushare)',
+                        '公司类型', '报表类型', '报告期类型',
                         '净利润', '财务费用', '销售商品、提供劳务收到的现金', '收到的税费返还',
                         '客户存款和同业存放款项净增加额', '向中央银行借款净增加额', '向其他金融机构拆入资金净增加额',
                         '收到原保险合同保费取得的现金', '保户储金净增加额', '收到再保业务现金净额',
@@ -1692,8 +1704,8 @@ TABLE_SCHEMA = {
                         '融资租入固定资产', '现金及现金等价物净增加额(间接法)', '拆出资金净增加额',
                         '代理买卖证券收到的现金净额(元)', '信用减值损失', '使用权资产折旧', '其他资产减值损失',
                         '现金的期末余额', '减:现金的期初余额', '加:现金等价物的期末余额',
-                        '减:现金等价物的期初余额'],
-         'prime_keys': [0, 1, 2, 3, 4]
+                        '减:现金等价物的期初余额', '财年'],
+         'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7, 8]
          },
 
     'financial':  # 上市公司财务指标数据
@@ -1813,12 +1825,12 @@ TABLE_SCHEMA = {
     'forecast':  # 业绩预告
         {'columns':    ['ts_code', 'end_date', 'ann_date', 'type', 'p_change_min', 'p_change_max',
                         'net_profit_min', 'net_profit_max', 'last_parent_net', 'first_ann_date',
-                        'summary', 'change_reason'],
+                        'summary', 'change_reason', 'currency'],
          'dtypes':     ['varchar(9)', 'date', 'date', 'varchar(9)', 'float', 'float', 'double',
-                        'double', 'double', 'date', 'text', 'text'],
+                        'double', 'double', 'date', 'text', 'text', 'varchar(4)'],
          'remarks':    ['证券代码', '报告期', '公告日期', '业绩预告类型', '预告净利润变动幅度下限(%)',
                         '预告净利润变动幅度上限(%)', '预告净利润下限(万元)', '预告净利润上限(万元)',
-                        '上年同期归属母公司净利润', '首次公告日', '业绩预告摘要', '业绩变动原因'],
+                        '上年同期归属母公司净利润', '首次公告日', '业绩预告摘要', '业绩变动原因', '币种(CNY)'],
          # 业绩预告类型包括：预增/预减/扭亏/首亏/续亏/续盈/略增/略减
          'prime_keys': [0, 1, 2]
          },
@@ -1839,23 +1851,24 @@ TABLE_SCHEMA = {
                         'report_type', 'classify', 'author_name',
                         'op_rt', 'op_pr', 'tp', 'np', 'eps', 'pe', 'rd', 'roe', 'ev_ebitda',
                         'score_np', 'score_op_rt',
-                        'rating', 'max_price', 'min_price'],
+                        'rating', 'max_price', 'min_price', 'fiscal_year', 'period', 'cumulative', 'currency'],
          'dtypes':     ['varchar(9)', 'date', 'varchar(50)', 'varchar(10)', 'varchar(20)', 'text',
                         'varchar(20)', 'varchar(20)', 'varchar(255)',
                         'double', 'double', 'double', 'double', 'float', 'float', 'float', 'float', 'float',
                         'double', 'double',
-                        'varchar(20)', 'float', 'float'],
+                        'varchar(20)', 'float', 'float', 'varchar(4)', 'varchar(2)', 'tinyint', 'varchar(4)'],
          'remarks':    ['证券代码', '研报日期', '机构名称', '预测报告期', '股票名称', '报告标题',
                         '报告类型', '报告分类', '作者',
                         '预测营业收入(万元)', '预测营业利润(万元)', '预测利润总额(万元)', '预测净利润(万元)',
                         '预测每股收益(元)', '预测市盈率', '预测股息率', '预测净资产收益率', '预测EV/EBITDA',
                         '净利润预测得分', '营收预测得分',
-                        '卖方评级', '预测最高目标价', '预测最低目标价'],
+                        '卖方评级', '预测最高目标价', '预测最低目标价', '财年',
+                        '期别(report_rc 的 quarter：Q1 / Q2 / Q3 照原样，Q4 年度预测记 Y)', '累计(1 年初累计；report_rc 全为 1)', '币种(CNY)'],
          'prime_keys': [0, 1, 2, 3]
          },
 
     'estimates':  # 券商一致预期(稀疏时点 change-log，结构对齐 us_estimates + dividend)
-        {'columns':    ['ts_code', 'trade_date', 'target_date', 'target_period', 'currency',
+        {'columns':    ['ts_code', 'trade_date', 'fiscal_year', 'target_period', 'cumulative', 'target_date', 'currency',
                         'eps', 'eps_high', 'eps_low',
                         'revenue', 'revenue_high', 'revenue_low',
                         'net_profit', 'net_profit_high', 'net_profit_low',
@@ -1864,7 +1877,7 @@ TABLE_SCHEMA = {
                         'sga_expense', 'sga_expense_high', 'sga_expense_low',
                         'target_price', 'dividend',
                         'num_analysts_eps', 'num_analysts_revenue'],
-         'dtypes':     ['varchar(9)', 'date', 'date', 'varchar(4)', 'varchar(3)',
+         'dtypes':     ['varchar(9)', 'date', 'varchar(4)', 'varchar(2)', 'tinyint', 'date', 'varchar(3)',
                         'double', 'double', 'double',
                         'double', 'double', 'double',
                         'double', 'double', 'double',
@@ -1873,7 +1886,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double',
                         'double', 'double',
                         'int', 'int'],
-         'remarks':    ['证券代码', '观测日(研报日)', '预测目标期截止日', '期型(Y/Q)', '币种(CNY)',
+         'remarks':    ['证券代码', '观测日(研报日)', '财年', '期别(同 report_rc.period：Q1 / Q2 / Q3 / Y)', '累计(全为 1，同 report_rc)', '预测目标期截止日', '币种(CNY)',
                         'EPS均值', 'EPS高', 'EPS低',
                         '营业收入均值(元)', '营业收入高', '营业收入低',
                         '净利润均值(元)', '净利润高', '净利润低',
@@ -1882,7 +1895,7 @@ TABLE_SCHEMA = {
                         'SG&A均值', 'SG&A高', 'SG&A低',
                         '目标价(元)', '股息率(%)',
                         'EPS预测机构数', '营收预测机构数'],
-         'prime_keys': [0, 1, 2, 3]
+         'prime_keys': [0, 1, 2, 3, 4]
          },
 
     'disclosure_date':  # 财报披露计划：每期一行，改期时 ann_date/pre_date 更新、modify_date 记录；主键只到报告期，写库覆盖成最新一版
@@ -1899,11 +1912,11 @@ TABLE_SCHEMA = {
                         'yoy_dedu_np', 'yoy_eps', 'yoy_roe', 'growth_assets', 'yoy_equity',
                         'growth_bps', 'or_last_year', 'op_last_year', 'tp_last_year', 'np_last_year',
                         'eps_last_year', 'open_net_assets', 'open_bps', 'perf_summary', 'is_audit',
-                        'remark'],
+                        'remark', 'currency'],
          'dtypes':     ['varchar(9)', 'date', 'date', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double',
-                        'double', 'double', 'double', 'double', 'double', 'text', 'varchar(9)', 'text'],
+                        'double', 'double', 'double', 'double', 'double', 'text', 'varchar(9)', 'text', 'varchar(4)'],
          'remarks':    ['证券代码', '报告期', '公告日期', '营业收入(元)', '营业利润(元)', '利润总额(元)',
                         '净利润(元)', '总资产(元)', '股东权益合计(不含少数股东权益)(元)', '每股收益(摊薄)(元)',
                         '净资产收益率(摊薄)(%)', '去年同期修正后净利润', '每股净资产', '同比增长率:营业收入',
@@ -1912,7 +1925,7 @@ TABLE_SCHEMA = {
                         '比年初增长率:归属母公司的股东权益', '比年初增长率:归属于母公司股东的每股净资产',
                         '去年同期营业收入', '去年同期营业利润', '去年同期利润总额', '去年同期净利润',
                         '去年同期每股收益', '期初净资产', '期初每股净资产', '业绩简要说明', '是否审计： 1是 0否',
-                        '备注'],
+                        '备注', '币种(CNY)'],
          'prime_keys': [0, 1]
          },
 
