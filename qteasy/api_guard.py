@@ -107,7 +107,7 @@ class _ApiGuard:
         self.lock = threading.Lock()
 
     def verify(self, call, start, end, rows, fmt) -> list:
-        """返回 [start, end] 内确认完整的 rows 分块列表；最小单元超出已证明的 limit 时报错"""
+        """返回 [start, end] 内确认完整的 rows 分块列表；切到单个时点仍证明不了没被截断(limit 已证明且达到，或还没证明过)时报错"""
         n = 0 if rows is None else len(rows)
         if n == 0:
             return []
@@ -126,8 +126,9 @@ class _ApiGuard:
 
         with self.lock:
             self.M = max(self.M, n)
-        if left is None:  # 最小单元：由路由保证不超限
-            return [rows]
+        if left is None:  # 只有一个时点的数据，没有另一半可比，证明不了没被截断(docs/DOWNLOAD_DESIGN.md #11)
+            raise RuntimeError(f'{self.name} [{start}, {end}] returned {n} rows on a single day, '
+                               f'completeness can not be verified; request at least two days with data')
         l_rows, r_rows = call(*left), call(*right)
         l_n = 0 if l_rows is None else len(l_rows)
         r_n = 0 if r_rows is None else len(r_rows)

@@ -16,7 +16,7 @@ import requests
 import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime
+from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime, prev_market_trade_day, keep_trade_days
 from qteasy.api_guard import guard, cached_request
 from qteasy.datatables import get_built_in_table_schema
 
@@ -192,8 +192,18 @@ def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上：
                 break
             companies.extend(rows)
             page += 1
-    industries = {f'{int(c):04d}.HK': guard('lixingren-hk-company-industries', dict(ts_code=c), lambda ts_code:
-                                           _lxr_post('hk/company/industries', stockCode=ts_code)) for c in pool}
+    from concurrent.futures import ThreadPoolExecutor
+    from qteasy import api_guard
+    from qteasy.data_channels import _hist_dnld_thread_pool_max_workers
+    row = getattr(api_guard._row, 'spec', None)   # guard 认的当前行存在线程局部变量里，带进新线程
+
+    def industry(code):
+        api_guard.set_row(row)
+        return guard('lixingren-hk-company-industries', dict(ts_code=code), lambda ts_code:
+                     _lxr_post('hk/company/industries', stockCode=ts_code))
+
+    with ThreadPoolExecutor(max_workers=_hist_dnld_thread_pool_max_workers()) as executor:   # 逐只请求，并发数同 refill
+        industries = dict(zip([f'{int(c):04d}.HK' for c in pool], executor.map(industry, pool)))
     snapshot = _normalize_stock_basic(constituents, companies, industries)
     raw = _frame(companies, _HK_TZ, {'stockCode': 'str', 'ipoDate': 'date', 'delistedDate': 'date'}).dropna(subset=['ipoDate'])
     info = pd.DataFrame({'list_date': raw['ipoDate'].values, 'delist_date': raw['delistedDate'].values,
@@ -222,6 +232,14 @@ def _lxr_factor(ts_code: str, start: str, end: str) -> pd.DataFrame:
     return _frame(data, _HK_TZ, fields).sort_values('date').reset_index(drop=True)
 
 
+def _prev_day(start: str):
+    """start 的上一个港股交易日；早于交易日历的就从 start 起"""
+    try:
+        return prev_market_trade_day(start, 'XHKG').strftime('%Y-%m-%d') if start else None
+    except KeyError:
+        return start
+
+
 def _factor_rows(raw: pd.DataFrame, days) -> list:
     """每个除权日的比率在 _lxr_factor 结果里的哪一行 → [(除权日, 除权日所在行 p, 比率所在行 i 或 None)]。
     落在停牌日的，理杏仁记在停牌中或复牌那天，停牌期间每天还有一个等于价格变化的比率(2473 2024-12)：从除权日到第一个有成交的行，只取第一个比率。
@@ -244,11 +262,11 @@ def hk_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     """港股除权比率：理杏仁复权比率(_lxr_factor)，事件表锁定：只留本地 A、B、C、E(hk_split、hk_dividend、hk_spinoff、hk_allotment)
     除权日的比率，其余的丢掉(581 只 2010 → 2026：约 2,380 次没有事件的比率，多是停复牌、借壳那天的价格变化)；停牌日见 _factor_rows。
     这段里一个都没给的，拆股补成拆股比例(2635 2026-03-11 一拆十；同日若还有分红，这部分补不上)；分红、实物分派、供股不补。
-    区间第一天的比率接口不给，拆股也不补。
+    从 start 的上一交易日取起(同 A 股 adj_factors)：区间第一天的拆股才补得上；只写 [start, end] 的。
     """
     if ts_code is None:
         return pd.DataFrame()
-    raw = _lxr_factor(ts_code, start, end)
+    raw = keep_trade_days(_lxr_factor(ts_code, _prev_day(start), end), 'XHKG', f'lixingren candlestick {ts_code}')
     if raw.empty:
         return pd.DataFrame()
     spl = _local_rows('hk_split', ts_code)
@@ -267,6 +285,8 @@ def hk_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
             factor[p] = split[day]
             keep.add(p)
     raw = raw.assign(backwardComplexFactor=factor).iloc[sorted(keep)]
+    if start:
+        raw = raw[raw['date'] >= pd.Timestamp(start)]
     if raw.empty:
         return pd.DataFrame()
     return pd.DataFrame({
@@ -294,6 +314,7 @@ def hk_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> p
                  fmt='%Y-%m-%d')
     raw = _frame(data, _HK_TZ, {'date': 'date', 'open': 'num', 'high': 'num', 'low': 'num', 'close': 'num',
                         'volume': 'num', 'amount': 'num'})
+    raw = keep_trade_days(raw, 'XHKG', f'lixingren candlestick {ts_code}')
     if raw.empty:
         return pd.DataFrame()
     return pd.DataFrame({
@@ -455,7 +476,8 @@ def _hk_equity_rows(ts_code: str, raw: pd.DataFrame, since, until) -> pd.DataFra
     raw = raw.sort_values(['date', 'capitalizationH'], na_position='first').groupby('date').last()
     from qteasy.sharadarfuncs import _change_rows
     prev = _local_rows('hk_equity_change', ts_code) if since else pd.DataFrame()
-    prev = prev.assign(change_date=pd.to_datetime(prev['change_date'])) if not prev.empty else prev
+    prev = prev.assign(change_date=pd.to_datetime(prev['change_date']), total_share=pd.to_numeric(prev['total_share']),
+                       h_share=pd.to_numeric(prev['h_share'])) if not prev.empty else prev   # 同股不同权的没有 H 股股本，全空的列读出来是 None
     prev = prev[prev['change_date'] < pd.Timestamp(since)].sort_values('change_date') if since and not prev.empty else prev.iloc[0:0]
     last = prev.iloc[-1] if not prev.empty else None
     spl = _local_rows('hk_split', ts_code)
@@ -577,9 +599,9 @@ _FS_FIELDS = {   # 理杏仁六类财报各自认的字段(文档)，利润表 p
 }
 _FS_ENDPOINT = {t: f'hk/company/fs/{t}' for t in
                 ('non_financial', 'bank', 'security', 'insurance', 'reit', 'other_financial')}
-_FS_PERIOD = {   # reportType → (季度期别, 半年期别, 离年报还差几个季度)
-    'first_quarterly_report': ('Q1', None, 3), 'interim_report': ('Q2', 'H1', 2),
-    'third_quarterly_report': ('Q3', None, 1), 'annual_report': ('Q4', 'H2', 0)}
+_FS_PERIOD = {   # reportType → (季度期别, 半年期别)
+    'first_quarterly_report': ('Q1', None), 'interim_report': ('Q2', 'H1'),
+    'third_quarterly_report': ('Q3', None), 'annual_report': ('Q4', 'H2')}
 
 
 def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type: dict, flow: bool) -> pd.DataFrame:
@@ -591,10 +613,11 @@ def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type
     q.t_o(利润表是年初累计到本期，资产负债表是期末余额)记 Q1–Q4、cumulative 1；利润表另有 q.c_o 单季记 Q1–Q4、cumulative 0，
     hy.c_o 单个半年记 H1 / H2、cumulative 0；接口没给的口径(只出半年报的公司没有 q.c_o)没有那一行。
     reportType 不认识的记录无法定期，缺币种的金额无法解释，丢弃并警告。
-    end_date 是财报日(实际截止日)，filing_date 是 reportDate(公告日)；财年按 Compustat 规则由财报日和 reportType 算，
-    理杏仁的 standardDate 是它自己的标签(按财年起始年)，不存；利润表另存 auditOpinionType。
+    end_date 是财报日(实际截止日)，filing_date 是 reportDate(公告日)；利润表另存 auditOpinionType。
+    fiscal_year 取 standardDate 的年份：理杏仁不给公司自称的年份，standardDate 是它的"标准财年时间"(文档：1-1 至 6-30
+    结账的年报记上一年 Q4，季报、中报同样平移)，是接口里唯一的年份标识。它和公司自称可能不同(阿里截至 2026-03-31 的
+    财年自称 2026，standardDate 是 2025-12-31)，公司自称见同一截止日的 FMP 行。
     """
-    from qteasy.fmpfuncs import compustat_year
     max_metrics = 128
     basic = _live_basic(ts_code)
     fs_type = basic['fs_type'].iloc[0] if not basic.empty else None
@@ -638,17 +661,22 @@ def _lxr_fs(ts_code: str, start: str, end: str, kind: str, common: dict, by_type
             warnings.warn(f'lixingren fs {ts_code}: dropped a record with unknown reportType or without currency '
                           f'(date={item.get("date")!r}, reportType={report!r}, currency={item.get("currency")!r})')
             continue
-        quarter, half, to_year_end = _FS_PERIOD[report]
+        quarter, half = _FS_PERIOD[report]
         end_date = to_timezone_datetime(item['date'], _HK_TZ)
         base = dict(ts_code=ts_code, end_date=end_date,
                     filing_date=to_timezone_datetime(item.get('reportDate'), _HK_TZ),
-                    fiscal_year=compustat_year([end_date], [to_year_end]).iloc[0], currency=item['currency'], source='lixingren')
+                    fiscal_year=str(to_timezone_datetime(item['standardDate'], _HK_TZ).year) if item.get('standardDate') else None, currency=item['currency'], source='lixingren')
         if flow:
             base['audit_opinion'] = item.get('auditOpinionType')
         for gran, ctype, cumulative in groups:
             values = {col: pick(item, gran, c, ctype) for c, col in fields.items()}
-            if any(v is not None for v in values.values()):
-                rows.append({**base, 'period': quarter if gran == 'q' else half, 'cumulative': cumulative, **values})
+            if not any(v is not None for v in values.values()):
+                continue
+            period = quarter if gran == 'q' else half
+            if period is None:   # 一季报、三季报没有半年值，给了就是脏数据(9988 2026Q1 给的是上一整年 + 本季)
+                warnings.warn(f'lixingren fs {ts_code}: dropped a {gran} value in a {report} (date={item.get("date")!r}), which has no such period')
+                continue
+            rows.append({**base, 'period': period, 'cumulative': cumulative, **values})
     res = pd.DataFrame(rows)
     return res[res['end_date'] >= listed] if not res.empty else res   # 上市前的财报(旧公司的，或招股书里的)不要
 
@@ -696,6 +724,7 @@ def hk_stock_indicator(ts_code: str = None, start: str = None, end: str = None) 
                            metricsList=list(_INDICATOR.values())),
                  fmt='%Y-%m-%d')
     raw = _frame(data, _HK_TZ, {'date': 'date', **{m: 'num' for m in _INDICATOR.values()}})
+    raw = keep_trade_days(raw, 'XHKG', f'lixingren fundamental {ts_code}')
     if raw.empty:
         return pd.DataFrame()
     res = pd.DataFrame({'ts_code': ts_code, 'trade_date': raw['date']})

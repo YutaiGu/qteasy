@@ -133,6 +133,28 @@ class TestGuardDateRange(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_guard(api, '20000101', '20010204')
 
+    def test_single_day_unproven_raises(self):
+        """区间里只有一天有数据：证明不了没被截断，报错；两天就能证明"""
+        for hot in ((200,), (200, 201)):
+            api_guard.reset()
+            api = FakeApi(make_data(400, lambda r, i: 150 if i in hot else 0), limit=1000)
+            if len(hot) == 1:
+                with self.assertRaises(RuntimeError):
+                    self.run_guard(api, '20000101', '20010203')
+            else:
+                self.assertComplete(api, '20000101', '20010203', self.run_guard(api, '20000101', '20010203'))
+
+    def test_single_day_request_raises(self):
+        """请求本来就只有一天：同样报错；不足 100 行的一定没截断"""
+        for rows, ok in ((150, False), (50, True)):
+            api_guard.reset()
+            api = FakeApi(make_data(1, lambda r, i: rows), limit=1000)
+            if ok:
+                self.assertEqual(len(self.run_guard(api, '20000101', '20000101')), rows)
+            else:
+                with self.assertRaises(RuntimeError):
+                    self.run_guard(api, '20000101', '20000101')
+
     def test_learned_limit_reused(self):
         """第一次请求学到 limit 后，后续区间仍完整"""
         api = FakeApi(make_data(4000, lambda r, i: 2), limit=600)

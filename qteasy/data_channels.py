@@ -533,7 +533,9 @@ def parse_data_fetch_args(table, channel, symbols, start_date, end_date, list_ar
         freq = TABLE_MASTERS[table][4]
         arg_values = _parse_trade_date_args(arg_range, start_date, end_date, freq, 'SSE', reversed_par_seq)
     elif arg_type == 'hk_trade_date':
-        raise NotImplementedError('hk_trade_date is not implemented')
+        from .datatables import TABLE_MASTERS
+        freq = TABLE_MASTERS[table][4]
+        arg_values = _parse_trade_date_args(arg_range, start_date, end_date, freq, 'XHKG', reversed_par_seq)
     elif arg_type == 'us_trade_date':
         from .datatables import TABLE_MASTERS
         freq = TABLE_MASTERS[table][4]
@@ -1170,6 +1172,8 @@ def _parse_trade_date_args(arg_range: str, start_date: str, end_date: str,
     """
 
     from .utilfuncs import is_market_trade_day, nearest_market_trade_day
+    if freq is not None and freq.lower() not in ('d', 'w', 'm'):   # 分钟表按交易日一天一次
+        freq = 'd'
     full_dates = _parse_datetime_args(arg_range, start_date, end_date, freq, reversed_par_seq)
 
     if freq is None:
@@ -1501,8 +1505,8 @@ def get_dependent_table(table: str, channel: str, symbols=None) -> list or None:
     spec = route_table_specs(channel, table, symbols)[0]
     fill_type = spec.fill_arg_type
     dependent_tables = str_to_list(spec.dependent_tables) if spec.dependent_tables else []
-    if fill_type in ('trade_date', 'us_trade_date'):
-        dependent_tables.append('trade_calendar')
+    if fill_type in ('trade_date', 'us_trade_date', 'hk_trade_date'):
+        dependent_tables.append(fill_type.replace('trade_date', 'trade_calendar'))
     elif fill_type == 'table_index':
         dependent_tables.append(spec.arg_rng)
     return dependent_tables or None
@@ -1648,6 +1652,9 @@ TUSHARE_API_MAP = {
     # 'hk_trade_calendar':  # tsfuncs
     #     ['hk_tradecal', 'none', 'none', 'none', '', 'C', '2000'],
 
+    'hk_trade_calendar':  # [已审 20261201] hk_tradecal：start_date/end_date 两端包含(实测)，单次 2000 行(文档)、按日期倒序(实测)
+        ['hk_trade_cal', 'none', 'none', '', '', 'Y', ''],
+
     # 'us_trade_calendar':  # tsfuncs
     #     ['us_tradecal', 'none', 'none', 'none', '', 'C', '6000'],
 
@@ -1695,8 +1702,14 @@ TUSHARE_API_MAP = {
     'hk_top10_stock':
         ['ggt_top10', 'trade_date', 'trade_date', '20100101', '', '', ''],
 
-    'index_basic':  # [已审 20261012] 按 market，无日期参数，offset 翻页取全(稳定，越界返回空页)；MSCI/CICC/OTH 实测 0 行
-        ['index_basic', 'market', 'list', 'SSE,MSCI,CSI,SZSE,CICC,SW,OTH', '', 'C', ''],
+    # 'index_basic':  # [已审 20261012] 按 market，无日期参数，offset 翻页取全(稳定，越界返回空页)；MSCI/CICC/OTH 实测 0 行
+    #     ['index_basic', 'market', 'list', 'SSE,MSCI,CSI,SZSE,CICC,SW,OTH', '', 'C', ''],
+
+    'index_basic':  # [已审 20261201] 只要清单里的基准指数，一次一只(一次传多只返回 0 行)；无日期参数，offset 翻页取全(稳定，越界返回空页)
+        ['index_basic', 'ts_code', 'list',
+         '000300.SH, 000905.SH, 000852.SH, 932000.CSI, 000016.SH, 000906.SH, 000985.CSI, '   # 沪深300、中证500、中证1000、中证2000、上证50、中证800、中证全指
+         '000001.SH, 399001.SZ, 399006.SZ, 000688.SH, 000922.CSI',                           # 上证指数、深证成指、创业板指、科创50、中证红利
+         '', 'C', ''],
 
     'fund_basic':
         ['fund_basic', 'market', 'list', 'E,O', '', '', ''],
@@ -1759,11 +1772,8 @@ TUSHARE_API_MAP = {
     'index_hourly':
         ['mins60', 'ts_code', 'table_index', 'index_basic', 'SH,SZ', 'y', '360'],
 
-    'index_daily':  # [已审 20261012] 只拉清单里的基准指数；start/end 区间两端包含；不含申万行业指数
-        ['index_daily', 'ts_code', 'list',
-         '000300.SH, 000905.SH, 000852.SH, 932000.CSI, 000016.SH, 000906.SH, 000985.CSI, '   # 沪深300、中证500、中证1000、中证2000、上证50、中证800、中证全指
-         '000001.SH, 399001.SZ, 399006.SZ, 000688.SH, 000922.CSI',                           # 上证指数、深证成指、创业板指、科创50、中证红利
-         '', 'Y', ''],
+    'index_daily':  # [已审 20261012] 清单是 index_basic；start/end 区间两端包含；不含申万行业指数
+        ['index_daily', 'ts_code', 'table_index', 'index_basic', '', 'Y', ''],
 
     'index_weekly':
         ['index_weekly', 'trade_date', 'trade_date', '19910705', '', '', ''],
@@ -1783,8 +1793,11 @@ TUSHARE_API_MAP = {
     'sw_index_daily':
         ['sw_daily', 'trade_date', 'trade_date', '20000101', '', '', ''],
 
+    'global_index_basic':  # 不调接口，函数只填名称
+        ['global_index_basic', 'ts_code', 'list', 'N225,HKTECH,SPX,DJI', '', 'C', ''],
+
     'global_index_daily':  # [已审 20261102] start/end 两端包含(实测)
-        ['index_global', 'ts_code', 'list', 'N225,HKTECH,SPX,DJI', '', 'Y', ''],
+        ['index_global', 'ts_code', 'table_index', 'global_index_basic', '', 'Y', ''],
 
     'fund_1min':
         ['mins1', 'ts_code', 'table_index', 'fund_basic', 'SH,SZ', 'y', '30'],
@@ -1885,11 +1898,8 @@ TUSHARE_API_MAP = {
     'index_indicator':
         ['index_dailybasic', 'trade_date', 'trade_date', '20040102', '', '', ''],
 
-    'index_weight':  # [已审 20261012] 只拉清单里的基准指数(同 index_daily)；月度数据，每月最后一个交易日一批；start/end 区间两端包含
-        ['composite', 'index', 'list',
-         '000300.SH, 000905.SH, 000852.SH, 932000.CSI, 000016.SH, 000906.SH, 000985.CSI, '
-         '000001.SH, 399001.SZ, 399006.SZ, 000688.SH, 000922.CSI',
-         '', 'Y', ''],
+    'index_weight':  # [已审 20261012] 清单是 index_basic；月度数据，每月最后一个交易日一批；start/end 区间两端包含；offset 翻页取全(稳定，越界返回空页；offset ≤ 10 万(实测)，按年分段：000985 一年约 6 万行)
+        ['composite', 'index', 'table_index', 'index_basic', '', 'C', '365'],
 
     'income':  # [已审 20261012] income_vip(5000 积分)全市场：逐天按 f_ann_date(实际发布日)时点请求，翻页不稳定、无文档，实测上限 9000 行
         [['income_vip', 'none', 'none', 'none', '', 'C', '90'],
@@ -2215,7 +2225,7 @@ SINA_REALTIME_API_MAP = {
 }
 
 FMP_API_MAP = {
-    'trade_calendar':  # [已审 20261012] holidays-by-exchange(NYSE)：from 不含当日，函数前推一天；函数忽略 refill 区间，固定拉全段休市日再算日历
+    'us_trade_calendar':  # [已审 20261012] holidays-by-exchange(NYSE)：from 不含当日，函数前推一天；函数忽略 refill 区间，固定拉全段休市日再算日历
         ['us_trade_calendar', 'none', 'none', '', '', 'Y', ''],
 
     'us_stock_basic':  # [已审 20261129] 函数内串四个接口，等价于四行：
@@ -2265,17 +2275,26 @@ FMP_API_MAP = {
     'us_index_5min':  # [已审 20261016] 与 index_5min 同一个接口；美东时间，bar 为开始时刻；^NDX 2020-11 起、^IXIC 2024 年起
         ['index_5min', 'ts_code', 'table_index', 'us_index_basic', '', 'Y', '9'],
 
-    'index_1min':  # [已审 20261020] historical-chart/1min：from/to 两端包含；只返回 to 当天和之前 2 个自然日(实测，文档未写)，更早的静默丢弃，按 2 天分段；A 股指数只有 000001.SS，2024 年起
-        ['index_1min', 'ts_code', 'list', '000001.SH', '', 'Y', '2'],
+    'index_1min':  # [已审 20261020] historical-chart/1min：from/to 两端包含；只返回 to 当天和之前 2 个自然日(实测，文档未写)，更早的静默丢弃，按交易日一天一次；A 股指数只有 000001.SS，2023-10-30 起
+        ['index_1min', 'ts_code', 'table_index', 'index_1min_basic', '', 'C', '30', 'trade_calendar'],
 
-    'us_fund_1min':  # [已审 20261020] 与 index_1min 同一个接口；美东时间，bar 为开始时刻；QQQ 2011 起、GLD 2005 起
-        ['index_1min', 'ts_code', 'list', 'QQQ,GLD', '', 'Y', '2'],
+    'us_fund_1min':  # [已审 20261020] 与 index_1min 同一个接口，按交易日一天一次；美东时间，bar 为开始时刻；QQQ 2011 起、GLD 2005 起
+        ['us_fund_1min', 'ts_code', 'table_index', 'us_fund_1min_basic', '', 'C', '30', 'us_trade_calendar'],
 
     'crypto_basic':  # 不调接口，函数只填名称
         ['crypto_basic', 'ts_code', 'list', 'BTCUSD,ETHUSD', '', 'C', ''],
 
+    'crypto_1min_basic':  # 同 crypto_basic
+        ['crypto_basic', 'ts_code', 'list', 'BTCUSD', '', 'C', ''],
+
+    'us_fund_1min_basic':  # 不调接口，函数只填名称
+        ['us_fund_1min_basic', 'ts_code', 'list', 'QQQ,GLD', '', 'C', ''],
+
+    'index_1min_basic':  # 不调接口，函数只填名称
+        ['index_1min_basic', 'ts_code', 'list', '000001.SH', '', 'C', ''],
+
     'crypto_1min':  # [已审 20261020] 与 index_1min 同一个接口；接口给美东时间，函数换成 UTC；BTCUSD 2014 起(2016 前有缺日)
-        ['crypto_1min', 'ts_code', 'list', 'BTCUSD', '', 'Y', '2'],
+        ['crypto_1min', 'ts_code', 'table_index', 'crypto_1min_basic', '', 'Y', '2'],
 
     'crypto_daily':  # [已审 20261006] 与 us_stock_daily 同一个接口；BTCUSD 2009-10-05 起(2016 前成交额为 0，2013 前有缺日)
         ['crypto_daily', 'ts_code', 'table_index', 'crypto_basic', '', 'Y', ''],
@@ -2298,16 +2317,19 @@ FMP_API_MAP = {
     'estimates_fmp':  # [已审 20261007] 与 us_estimates 同一个接口，只取 quarter；依赖 tushare 的 income 表
         ['estimates_fmp', 'ts_code', 'table_index', 'stock_basic', '', 'C', ''],
 
-    'us_income':  # [已审 20261012]
-        # latest-financial-statements：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司
+    'us_income':
+        # latest-financial-statements  ['none', 'none', '', '', 'C', '']：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司
+        # earnings-calendar            ['none', 'none', '', '', 'Y', '89']：与 us_earnings 同一个接口
         [['us_income_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic'],
-         # income-statement：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
+         # 函数内串两个接口，等价于两行：
+         # income-statement  ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
+         # earnings          ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit，page 不起作用；≤1000条；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear
          ['us_income', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 
-    'us_earnings':  # [已审 20261010] earnings-calendar：≤4000条、≤90天(文档)；返回全球股票
+    'us_earnings':  # [已审 20261203] earnings-calendar：from 当天只返回一部分、to 的下一天混进一部分(实测，相邻区间首尾相接)，函数前推一天、只留区间内的；≤4000条、≤90天(文档)；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear；返回全球股票
         ['us_earnings', 'none', 'none', '', '', 'Y', '', 'us_stock_basic'],
 
-    'hk_earnings':  # [已审 20261010] 同 us_earnings
+    'hk_earnings':  # [已审 20261203] 同 us_earnings
         ['hk_earnings', 'none', 'none', '', '', 'Y', '', 'hk_stock_basic'],
 
     'us_balance':  # [已审 20261012]
@@ -2356,7 +2378,9 @@ FMP_API_MAP = {
          # cash-flow-statement：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
          ['us_cashflow', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 
-    'hk_income':  # [已审 20261006] 与 us_income 逐股行同一个接口；只有 da/ebitda/ebit(理杏仁没有折旧摊销)，source 是 fmp，与理杏仁的行各占一行
+    'hk_income':  # 只有 da/ebitda/ebit(理杏仁没有折旧摊销)和 eps_adjusted，source 是 fmp，与理杏仁的行各占一行；函数内串两个接口，等价于两行：
+        # income-statement  ['ts_code', 'table_index', 'hk_stock_basic', '', 'C', '']：与 us_income 逐股行同一个接口
+        # earnings          ['ts_code', 'table_index', 'hk_stock_basic', '', 'C', '']：与 us_income 逐股行同一个接口
         ['hk_income_da', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', ''],
 
     'hk_balance':  # [已审 20261006] 与 us_balance 逐股行同一个接口；只有 total_debt/net_debt(理杏仁没有)，source 是 fmp，与理杏仁的行各占一行
@@ -2375,7 +2399,7 @@ LIXINGREN_API_MAP = {
         ['hk_stock_basic', 'none', 'none', '', '', 'C', ''],
 
     'hk_stock_daily':  # [已审 20261020] hk/company/candlestick：startDate/endDate 两端包含，跨度 ≤10 年(文档)
-        ['hk_stock_daily', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+        ['hk_stock_daily', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_trade_calendar'],
 
     'hk_split':  # hk/company/split：只能逐股(文档+实测)；startDate/endDate 按公告日期、两端包含(实测)，跨度 ≤10 年(文档；实测 4018 天起 403)
         ['hk_split', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
@@ -2384,7 +2408,7 @@ LIXINGREN_API_MAP = {
         ['hk_allotment', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
     'hk_stock_adj_factor':  # [已审 20261020] 与 hk_stock_daily 同一个接口
-        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_split,hk_dividend,hk_spinoff,hk_allotment'],
+        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_split,hk_dividend,hk_spinoff,hk_allotment,hk_trade_calendar'],
 
     'hk_equity_change':  # hk/company/equity-change：只能逐股(实测)；startDate/endDate 按变动日期(不是公告日)，两端包含，跨度 ≤10 年(文档)
         ['hk_equity_change', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '', 'hk_split'],
@@ -2396,7 +2420,7 @@ LIXINGREN_API_MAP = {
         ['hk_balance', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
     'hk_stock_indicator':  # [已审 20261020] hk/company/fundamental：startDate/endDate 两端包含，跨度 ≤10 年(文档)；metricsList 单只 ≤36 个(文档)
-        ['hk_stock_indicator', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600'],
+        ['hk_stock_indicator', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_trade_calendar'],
 
     'hk_dividend':  # [已审 20261020] hk/company/dividend：只能逐股(文档+实测)；startDate/endDate 按公告日期，两端包含，跨度 ≤10 年(文档)
         ['hk_dividend', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
@@ -2412,9 +2436,11 @@ LIXINGREN_API_MAP = {
 
 SHARADAR_API_MAP = {
     'us_stock_daily':  # [已审 20261025] stocks：from/to 两端包含(实测)；不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按日期倒序
-        ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split'],
+        [['us_stock_daily', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_split,us_trade_calendar'],
+         ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split,us_trade_calendar']],
     'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
-        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
+        [['us_stock_indicator', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_stock_daily,us_trade_calendar'],
+         ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily,us_trade_calendar']],
     'us_split':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；逐只按代码查(全量)
         [['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
          ['us_split', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '']],

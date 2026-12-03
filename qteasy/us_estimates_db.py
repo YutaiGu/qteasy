@@ -19,11 +19,10 @@ class EstimateDatabase:
       AEstimateDatabase    A股(tushare 源)  -> estimates
     去重/写库逻辑只写一遍，靠 self.TABLE / self.COMPARE_KEYS 多态适配各自的表。
 
-    各市场共同的口径：列完全一致；fiscal_year / target_period / cumulative 与财报的 fiscal_year / period / cumulative 同义：
-    美港季度 Q1–Q4(单季，cumulative 0；半年报公司只有 Q2 / Q4，是半年值)，年度用该市场财报全年那一期的名字(美股 Y、
-    港股 Q4，cumulative 1)，财年按 Compustat 规则；A 股同 report_rc.period，Q1 / Q2 / Q3 / Y，全是年初累计；
-    一期由 (fiscal_year, target_period, cumulative) 确定，
-    target_date 是该期截止日(美港为 FMP 给的 date)；金额为申报币种(currency 列)；
+    一期怎么定按源给什么存，不自己算：FMP 源(美股、港股、A 股季度)只给目标期截止日，一期由 (target_date, cumulative)
+    确定，cumulative 按 FMP 的 period(quarter 0、annual 1)；A 股 report_rc 给财年和期别，一期由
+    (fiscal_year, target_period, cumulative) 确定，target_period 同 report_rc.period(Q1 / Q2 / Q3 / Y，全是年初累计)。
+    和财报配对在读取时按截止日算，不存配对结果。金额为申报币种(currency 列)；
     只存尚未披露的期；相对上一版变动 >1% 才写一条。
 
     另附一组共识加权的纯计算方法(score/skill/herding/weights/consensus)：按分析师历史准确度
@@ -146,11 +145,13 @@ class EstimateDatabase:
         existing = data_source.read_security_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
         if existing.empty:
             return df
-        baseline = (existing.sort_values('trade_date')
-                    .groupby(['fiscal_year', 'target_period', 'cumulative']).last())
+        period_keys = [k for k in self.PRIMARY_KEYS if k not in ('ts_code', 'trade_date')]   # 定一期的列，各表不同
+        if 'target_date' in period_keys:
+            existing = existing.assign(target_date=pd.to_datetime(existing['target_date']))
+        baseline = existing.sort_values('trade_date').groupby(period_keys).last()
         keep = []
         for _, row in df.iterrows():
-            key = (row['fiscal_year'], row['target_period'], row['cumulative'])
+            key = tuple(row[k] for k in period_keys)
             base = baseline.loc[key] if key in baseline.index else None
             keep.append(self._changed(row, base))
         return df[keep]
@@ -173,10 +174,8 @@ class UsEstimateDatabase(EstimateDatabase):
     SCHEMA = {
         'ts_code':              'varchar',  # 美股代码, 无后缀, 例: 'AAPL'
         'trade_date':           'date',     # 快照日(美东时区), 例: '2025-07-25'
-        'fiscal_year':          'varchar',  # 财年(Compustat), 同财报 fiscal_year, 例: '2025'
-        'target_period':        'varchar',  # 期别, 同财报 period: 'Q1'~'Q4' 单季; 年度美股 'Y'、港股 'Q4'
-        'cumulative':           'int',      # 1 年初累计 / 0 只含本期: 季度 0, 年度 1
-        'target_date':          'date',     # 预测目标期截止日(FMP 的 date), 例: '2025-09-27'
+        'target_date':          'date',     # 预测目标期截止日(FMP 的 date, 原样), 例: '2025-09-27'
+        'cumulative':           'int',      # FMP period: quarter 记 0, annual 记 1
         'currency':             'varchar',  # 币种, 同财报申报币种, 例: 'USD' / 'TWD'
         'eps':                  'double',   # 每股, 均值, 例: 7.25
         'eps_high':             'double',   # 每股, 最高预测
@@ -202,7 +201,7 @@ class UsEstimateDatabase(EstimateDatabase):
         'num_analysts_revenue': 'int',      # 营收预测分析师数, 例: 12
     }
     COLUMNS = list(SCHEMA)
-    PRIMARY_KEYS = ['ts_code', 'trade_date', 'fiscal_year', 'target_period', 'cumulative']
+    PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'cumulative']
 
 
 class HkEstimateDatabase(UsEstimateDatabase):

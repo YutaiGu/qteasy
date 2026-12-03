@@ -286,11 +286,13 @@ def trade_cal(exchange: str = 'SSE',
 def hk_trade_cal(start: str = None,
                  end: str = None,
                  is_open: int = None):
-    """"""
+    """港股交易日历：忽略 refill 的 start/end，一次取 1990 至明年底的全部(日历必须超前于今天)。
+    和 2012 → 2026 的实际交易日 3669 天完全一致；FMP 的 HKSE 有 5 天错，tushare trade_cal 的 XHKG 缺 2021、2022 两年。"""
+    start, end = '19900101', f'{pd.Timestamp.now().year + 1}1231'
     pro = ts.pro_api()
     res = guard('hk_tradecal', dict(start=start, end=end),
                 lambda start, end:
-                pro.hk_tradecal(start_date=start, end_date=end, is_open=is_open))
+                pro.hk_tradecal(start_date=start, end_date=end, is_open=is_open)).assign(exchange='XHKG')
     logger_core.info(f'downloaded {len(res)} rows of data from tushare'
                      f' table hk_trade_calendar with start_date={start}'
                      f'end_date={end}, is_open={is_open}')
@@ -3413,6 +3415,12 @@ def sw_daily(ts_code: str = None,
 
 
 # New, 全球指数日线行情!
+def global_index_basic(ts_code: str = None, **_) -> pd.DataFrame:  # C 行附带 start/end，用不上
+    """全球指数清单：不调接口，清单在 map 里，一次一只(tushare 的 index_basic 没有这几个)"""
+    names = {'N225': '日经225', 'HKTECH': '恒生科技', 'SPX': '标普500', 'DJI': '道琼斯工业'}
+    return pd.DataFrame({'ts_code': [ts_code], 'name': [names.get(ts_code)]}) if ts_code else pd.DataFrame()
+
+
 def index_global(ts_code: str = None,
                  trade_date: str = None,
                  start: str = None,
@@ -3489,9 +3497,15 @@ def composite(index: str = None,
         6    399300.SZ  000402.SZ   20180903  0.0816
     """
     pro = ts.pro_api()
-    res = guard('index_weight', dict(ts_code=index, trade_date=trade_date, start=start, end=end),
-                lambda ts_code, trade_date, start, end:
-                pro.index_weight(index_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
+    pages, offset = [], 0   # 一月一批，区间里可能只有一天，guard 证不了(DOWNLOAD_DESIGN #11)：offset 翻到空页取全(翻页实测稳定，越界返回空页)，偏移按实际返回行数推进
+    while True:
+        page = guard('index_weight', dict(ts_code=index), lambda ts_code:
+                     pro.index_weight(index_code=ts_code, trade_date=trade_date, start_date=start, end_date=end, offset=offset))
+        if page.empty:
+            break
+        pages.append(page)
+        offset += len(page)
+    res = _concat_pages(pages, page)
     logger_core.info(f'Downloaded {len(res)} rows from tushare: composite with index_code={index}, '
                      f'trade_date={trade_date}, start_date={start}, end_date={end}')
     return res

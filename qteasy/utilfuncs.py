@@ -1231,6 +1231,22 @@ def nearest_market_trade_day(date, exchange='SSE'):
         return prev
 
 
+def keep_trade_days(raw: pd.DataFrame, exchange: str, name: str, column: str = 'date') -> pd.DataFrame:
+    """ 只留 exchange 交易日的行(日期列 column)，其余的是数据源的脏数据，丢弃并警告；行情类的表只在交易日有数据。
+    交易日历没有这个交易所、或没覆盖到数据的最后一天时报错。name 只用于提示。"""
+    from qteasy import QT_TRADE_CALENDAR
+    if QT_TRADE_CALENDAR is None or exchange not in QT_TRADE_CALENDAR.index.get_level_values('exchange'):
+        raise RuntimeError(f'no {exchange} trade calendar, please refill it first')
+    cal = QT_TRADE_CALENDAR.xs(exchange, level='exchange')['is_open']
+    if not raw.empty and raw[column].max() > cal.index.max():
+        raise RuntimeError(f'{exchange} trade calendar ends on {cal.index.max().date()}, please refill it first')
+    closed = ~raw[column].isin(cal.index[cal == 1])
+    if closed.any():
+        warnings.warn(f'{name}: dropped {int(closed.sum())} rows on non-trading days: '
+                      f'{sorted(raw.loc[closed, column].dt.strftime("%Y-%m-%d"))[:5]}')
+    return raw[~closed].reset_index(drop=True)
+
+
 @lru_cache(maxsize=16)
 def next_market_trade_day(date, exchange='SSE', nearest_only=True):
     """ 根据交易所发布的交易日历找到它的后一个交易日，准确性高但需要提前准备QT_TRADE_CALENDAR数据
@@ -2773,3 +2789,64 @@ def time_string_to_hour_float(time_string):
 
     total_hours = hours + (minutes / 60.0)
     return total_hours
+
+
+def _closing_month(dates: pd.Series) -> pd.Series:
+    """归月后的月序号(年 × 12 + 月 - 1)：日 ≤ 15 的算上个月(52/53 周财年的结账日落在月初、月中前后)。"""
+    return dates.dt.year * 12 + dates.dt.month - 1 - (dates.dt.day <= 15)
+
+
+def calendar_quarter(end_date, annual_end):
+    """各公司可比的日历季度 'YYYYQn'：输入一期的结账日和它所属财年的年报结账日(见 annual_end_of)。
+
+    两个日期先归月(见 _closing_month)。年报归月得财年结束月 FYR；FYR、FYR−3、FYR−6、FYR−9 月末是四个名义季末，
+    一年按它们切成 4 段不重合的区间(各名义季末前后一个半月)，结账日落在哪段，就是哪个名义季末月 N
+    (只用两个日期，不读公司的季度标签)。N 在 2–4 月记 Q1，5–7 月 Q2，8–10 月 Q3，11–1 月 Q4，
+    N 是 1 月的算上一年(Compustat 的日历季度)。
+    例：KR 年报 2026-01-31(FYR 1 月)，2025-05-24 → 2025Q1，2025-11-08 → 2025Q3，2026-01-31 → 2025Q4。
+
+    end_date、annual_end 是单个日期或等长的序列(annual_end 也可以是单个日期)；单个返回 str，序列返回与 end_date
+    同索引的 Series；任一日期缺失，结果为 None。
+    """
+    scalar = np.ndim(end_date) == 0
+    end = pd.to_datetime(pd.Series([end_date] if scalar else end_date))
+    annual = pd.to_datetime(pd.Series(annual_end if np.ndim(annual_end) else [annual_end] * len(end)))
+    annual.index = end.index
+    m = _closing_month(end)
+    n = m + (_closing_month(annual) % 12 - m % 12 + 1) % 3 - 1   # 名义季末月：与 FYR 差 3 的倍数，前后最多 1 个月
+    q = (n % 12 - 1) % 12 // 3 + 1
+    y = n // 12 - (n % 12 == 0)
+    res = pd.Series([f'{int(a)}Q{int(b)}' if pd.notna(a) else None for a, b in zip(y, q)], index=end.index, dtype=object)
+    return res.iloc[0] if scalar else res
+
+
+def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
+    """每行所属财年的年报结账日，作 calendar_quarter 的 annual_end。只认今年、去年两份年报，都按归月后的月份算：
+    今年的年报在该行之后 0–11 个月内；没有(还没出或缺失)就用去年的，在该行之前 1–12 个月内；
+    再往前、往后的不是这一财年或上一财年的，不用，两份都没有为 NaT。
+    同一公司同一个月有两份年报时取先出现的那份。
+
+    rows 是要配的行(财报、预期等)，statements 是同市场的财报表，都要有 ts_code、end_date 两列。年报行是
+    period 为 Y、或 period 为 Q4 且 cumulative 为 1 的行(港股理杏仁的年报是 Q4 年初累计)。
+    用去年的年报时，公司若刚改了财年，只有改到另一套区间时日历季度才会错，今年的年报一出自动更正。
+    返回与 rows 同索引的 Series。
+    """
+    annual = statements['period'].eq('Y') | (statements['period'].eq('Q4') & statements['cumulative'].eq(1))
+    years = (statements.loc[annual, ['ts_code', 'end_date']].assign(end_date=lambda d: pd.to_datetime(d['end_date']))
+             .dropna().rename(columns={'end_date': '_annual'}))
+    years = (years.assign(_month=_closing_month(years['_annual']).astype('int64'))
+             .drop_duplicates(['ts_code', '_month']).sort_values('_month'))
+    left = rows[['ts_code', 'end_date']].assign(_row=np.arange(len(rows)))
+    left = left.assign(_month=_closing_month(pd.to_datetime(left['end_date']))).dropna(subset=['_month'])
+    left = left.assign(_month=left['_month'].astype('int64')).sort_values('_month')
+
+    def nearest(direction, exact, lo, hi):   # 最近的一份年报，月份差(年报 − 该行)在 [lo, hi] 内才算
+        hit = pd.merge_asof(left, years, on='_month', by='ts_code', direction=direction, allow_exact_matches=exact,
+                            suffixes=('', '_y'))
+        gap = _closing_month(hit['_annual']) - hit['_month']
+        return hit['_annual'].where(gap.between(lo, hi))
+
+    this_year = nearest('forward', True, 0, 11)
+    last_year = nearest('backward', False, -12, -1)
+    found = pd.Series(this_year.fillna(last_year).values, index=left['_row'].values)
+    return pd.Series(found.reindex(np.arange(len(rows))).values, index=rows.index, dtype='datetime64[ns]')

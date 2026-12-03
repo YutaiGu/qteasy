@@ -19,7 +19,8 @@ import numpy as np
 import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime
+from qteasy import api_guard
+from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime, keep_trade_days
 from qteasy.api_guard import guard, cached_request
 from qteasy.datatables import get_built_in_table_schema
 
@@ -357,22 +358,37 @@ def _shr_by_ticker(table: str, ts_code: str, start: str, end: str, fields: dict)
     return raw.rename(columns={'date': 'trade_date'}).assign(ts_code=ts_code)[['ts_code', 'trade_date', *fields]]
 
 
+def _shr_market(table: str, start: str, end: str, fields: dict) -> pd.DataFrame:
+    """全市场按 [start, end] 拉一张 Sharadar 表，只留本地 us_stock_basic 里在池的代码，返回列同 _shr_by_ticker。
+    声明全量时报错：全量走逐股行(bulk 文件)。"""
+    if api_guard.is_full():
+        raise RuntimeError(f'sharadar {table} for the whole market is for daily updates, a full download goes per stock')
+    start, end = [regulate_date_format(d, force_format='date') for d in (start, end)]
+    raw = guard(table, dict(start=start, end=end),
+                lambda start, end: _shr_get(table, **{'from': start, 'to': end}), fmt='%Y-%m-%d')
+    raw = _frame(raw, {'date': 'date', 'ticker': 'str', **fields})
+    if raw['date'].isna().any():
+        warnings.warn(f'sharadar {table}: {raw["date"].isna().sum()} rows without date dropped')
+        raw = raw.dropna(subset=['date'])
+    raw = raw.assign(ts_code=raw['ticker'].map(_local_codes())).dropna(subset=['ts_code'])
+    return raw.rename(columns={'date': 'trade_date'})[['ts_code', 'trade_date', *fields]].reset_index(drop=True)
+
+
 def us_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """美股日线(Sharadar stocks)，[start, end] 左右闭。
     原始价(closeunadj)、全复权(closeadj)只给收盘；closeunadj 是当天的真实收盘(文档：不按拆股、分红、分拆调整)；
     开高低收量按之后的拆股调整过(文档 FAQ)，以后再拆股还会变，乘本地 us_split 之后的拆股换回当天的值：价格乘、成交量除，写入后不改。
     不用 closeunadj ÷ close：两者只给 3 位小数，低价股的比值偏离拆股比例可达 0.56%(RGC)；5 年 166 万行的比值都在舍入内等于表里的拆股连乘。
     调整后只剩几毛钱的(大比例合股的 RGC、MAAS、BVC)乘回后误差可达 0.02，最高价取开高收的最大、最低价取开低收的最小。
-    套餐只有滚动 5 年；没有这个代码、次要类别时接口返回空表。"""
-    if ts_code is None:
-        return pd.DataFrame()
-    raw = _shr_by_ticker('stocks', ts_code, start, end,
-                         {c: 'num' for c in ('open', 'high', 'low', 'close', 'volume', 'closeunadj')})
+    套餐只有滚动 5 年；没有这个代码、次要类别时接口返回空表。不传代码拉全市场(日更，见 _shr_market)。"""
+    fields = {c: 'num' for c in ('open', 'high', 'low', 'close', 'volume', 'closeunadj')}
+    raw = _shr_by_ticker('stocks', ts_code, start, end, fields) if ts_code else _shr_market('stocks', start, end, fields)
     if raw.empty:
         return raw
+    raw = keep_trade_days(raw, 'NYSE', f'sharadar stocks {ts_code or "all"}', 'trade_date')
     r = _later_splits(raw.rename(columns={'trade_date': 'date'}), _local_splits(ts_code))
     o, h, l, c = raw['open'] * r, raw['high'] * r, raw['low'] * r, raw['closeunadj']
-    return pd.DataFrame({'ts_code': ts_code, 'trade_date': raw['trade_date'], 'open': o,
+    return pd.DataFrame({'ts_code': raw['ts_code'], 'trade_date': raw['trade_date'], 'open': o,
                          'high': np.maximum.reduce([o, h, c]), 'low': np.minimum.reduce([o, l, c]),   # 乘回后舍入误差可越过真实收盘(RGC)
                          'close': c, 'vol': raw['volume'] / r})
 
@@ -384,27 +400,19 @@ def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) 
     代码下有行(GOOG、BF-A 这类次要类别返回空)；分拆不往回除；ADR 按 ADS 份数(与 ADR 股价同口径)。
     pe、ps 用最近 4 个季度合计(AAPL 实测)，存 pe_ttm、ps_ttm(同港股 hk_indicators)；ev = 市值 + 债务 − 现金。
     套餐只有滚动 5 年，更早的不返回。区间里没有交易日、Sharadar 没有这个代码、次要类别时，接口返回空表，函数返回空。
-    流通股本、换手率没有，留空。
+    流通股本、换手率没有，留空。不传代码拉全市场(日更，见 _shr_market)。
     """
-    if ts_code is None:
-        return pd.DataFrame()
-    fields = {'date': 'date', 'marketcap': 'musd', 'ev': 'musd', 'pe': 'num', 'pb': 'num', 'ps': 'num',
+    fields = {'marketcap': 'musd', 'ev': 'musd', 'pe': 'num', 'pb': 'num', 'ps': 'num',
               'evebit': 'num', 'evebitda': 'num'}   # 除 ticker、lastupdated(Sharadar 自己的维护日期，不是这只股票的数据)外的全部字段
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
-    raw = guard('daily', dict(ts_code=_to_shr_ticker(ts_code), start=start, end=end),
-                lambda ts_code, start, end:
-                _shr_get('daily', ticker=ts_code, **{'from': start, 'to': end}),
-                fmt='%Y-%m-%d')
-    raw = _frame(raw, fields)
-    if raw['date'].isna().any():
-        warnings.warn(f'sharadar daily {ts_code}: {raw["date"].isna().sum()} rows without date dropped')
-        raw = raw.dropna(subset=['date'])
+    raw = _shr_by_ticker('daily', ts_code, start, end, fields) if ts_code else _shr_market('daily', start, end, fields)
     if raw.empty:
         return pd.DataFrame()
+    raw = keep_trade_days(raw, 'NYSE', f'sharadar daily {ts_code or "all"}', 'trade_date')
     res = pd.DataFrame({
-        'ts_code':    ts_code,
-        'trade_date': raw['date'].values,
+        'ts_code':    raw['ts_code'].values,
+        'trade_date': raw['trade_date'].values,
         'total_mv':   raw['marketcap'].values,
         'ev':         raw['ev'].values,
         'pe_ttm':     raw['pe'].values,
@@ -417,8 +425,8 @@ def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) 
     daily = QT_DATA_SOURCE.read_security_data('us_stock_daily', shares=ts_code, start=start, end=end,
                                               primary_key_in_index=False)
     if not daily.empty:
-        close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index('trade_date')['close']
-        res['total_share'] = res['total_mv'] / res['trade_date'].map(close).astype('float64')
+        close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index(['ts_code', 'trade_date'])['close']
+        res['total_share'] = res['total_mv'] / close.reindex(pd.MultiIndex.from_frame(res[['ts_code', 'trade_date']])).values.astype('float64')
     return res
 
 

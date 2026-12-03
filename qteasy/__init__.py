@@ -171,8 +171,18 @@ QT_DATA_SOURCE = DataSource(
         db_name=QT_CONFIG['local_db_name']
 )
 
+def read_trade_calendar(data_source):
+    """ 各市场的日历表(同一个 trade_calendar 结构)拼在一起"""
+    import pandas as pd
+    tables = ['trade_calendar', 'hk_trade_calendar', 'us_trade_calendar']
+    frames = [data_source.read_table_data(table) for table in tables
+              if data_source.table_data_exists(table)]  # read_table_data 遇到不存在的表会建空表
+    frames = [frame for frame in frames if not frame.empty]
+    return pd.concat(frames) if frames else pd.DataFrame()
+
+
 # 初始化默认交易日历
-QT_TRADE_CALENDAR = QT_DATA_SOURCE.read_table_data('trade_calendar')
+QT_TRADE_CALENDAR = read_trade_calendar(QT_DATA_SOURCE)
 if not QT_TRADE_CALENDAR.empty:
     QT_TRADE_CALENDAR = QT_TRADE_CALENDAR
 else:
