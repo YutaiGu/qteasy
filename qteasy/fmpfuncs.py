@@ -859,7 +859,7 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
 
 
 def _us_financials_common(endpoint: str, ts_code: str) -> list:
-    """拉取 income/balance/cashflow 全部年报、季报，返回该股全部历史的 item 列表。
+    """拉取财报接口(income/balance/cashflow、营收构成)全部年报、季报，返回该股全部历史的 item 列表。
 
     end_date 是实际截止日(FMP 的 date，如 AAPL 06-27)；期别用 FMP 的 period，Q1–Q4 照原样(cumulative 0)，FY 记 Y
     (cumulative 1)，半年报公司只有 Q2 / Q4，是半年值；财年是 FMP 的 fiscalYear(公司自报)，原样存。
@@ -963,6 +963,11 @@ def us_balance_latest(start: str = None, end: str = None) -> pd.DataFrame:
 def us_cashflow_latest(start: str = None, end: str = None) -> pd.DataFrame:
     """最近有新财报的美股的现金流量表，见 _us_latest_statement_codes"""
     return _us_latest_statements('us_cashflow', start, end)
+
+
+def us_mainbz_latest(start: str = None, end: str = None) -> pd.DataFrame:
+    """最近有新财报的美股的营收构成，见 _us_latest_statement_codes"""
+    return _us_latest_statements('us_mainbz', start, end)
 
 
 def _us_dividend_frame(data: list, start: str, end: str, daily_table: str = 'us_stock_daily', currency: str = 'USD') -> pd.DataFrame:
@@ -1555,3 +1560,19 @@ def us_cashflow(ts_code: str = None,
         'cash_begin':             i.get('cashAtBeginningOfPeriod'),
     } for i in items]
     return pd.DataFrame(rows)  # 金额为报告原币，见 currency 列
+
+
+def us_mainbz(ts_code: str = None,
+              start: str = None,
+              end: str = None) -> pd.DataFrame:
+    """美股营收构成：FMP revenue-product-segmentation(bz_code P)、revenue-geographic-segmentation(bz_code D)，
+    每期 data 里每个项目一行，原样存。期别、累计、币种、财年同 us_income(见 _us_financials_common)。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    rows = []
+    for bz_code, endpoint in (('P', 'revenue-product-segmentation'), ('D', 'revenue-geographic-segmentation')):
+        for i in _us_financials_common(endpoint, ts_code):
+            rows += [(ts_code, i['_end_date'], i['_period'], i['_cumulative'], i['reportedCurrency'], 'fmp', bz_code, item,
+                      i.get('fiscalYear') or None, value) for item, value in (i.get('data') or {}).items()]
+    return pd.DataFrame(rows, columns=['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'bz_code', 'bz_item',
+                                       'fiscal_year', 'bz_sales'])

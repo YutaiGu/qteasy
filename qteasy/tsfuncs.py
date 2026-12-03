@@ -2087,6 +2087,61 @@ def cashflow_vip(**kwargs) -> pd.DataFrame:
     return cashflow(_vip=True, **kwargs)
 
 
+def fina_mainbz(ts_code: str = None, start: str = None, end: str = None, _vip: bool = False) -> pd.DataFrame:
+    """A 股主营构成(fina_mainbz 逐股 / fina_mainbz_vip 全市场)：接口每行原样存，含合计、抵销等行。
+    不传 type 一次返回全部拆分方式(bz_code：P 按产品 / D 按地区 / I 按行业 / S 按销售模式)；update_flag 要在 fields 里点名才返回。
+    期别、财年、累计、来源同 income(见 _period_label)，币种取接口的 curr_type，没有币种的记录金额无法解释，丢弃并警告。
+    start_date/end_date 按报告期过滤、两端包含；公告晚于报告期：区间两端转成所在季度，请求 start 往前 2 个到 end 往前 1 个季末的报告期
+    (法定最晚的年报 4 个月，往前 2 个留出源的延迟；当季没结束，不会有数据)。
+    按 offset 翻到空页取全，页大小由接口默认，偏移按实际返回行数推进。逐股一次请求整段；全市场 offset 上限 10 万(实测)，
+    一个年报期全部拆分方式约 9.6 万行(2025 年报)，按报告期(区间内每个季末) × 拆分方式请求，单个约 4.4 万行，到上限报错。
+    """
+    if not ts_code and not (start and end):
+        return pd.DataFrame()
+    fields = 'ts_code,end_date,bz_item,bz_code,bz_sales,bz_profit,bz_cost,curr_type,update_flag'
+    max_offset = 100000
+    pro = ts.pro_api()
+    api, name = (pro.fina_mainbz_vip, 'fina_mainbz_vip') if _vip else (pro.fina_mainbz, 'fina_mainbz')
+    quarter = pd.offsets.QuarterEnd
+    if start:
+        start = (pd.Timestamp(regulate_date_format(start, force_format='date')) + quarter(0) - quarter(2)).strftime('%Y%m%d')
+    if end:
+        end = (pd.Timestamp(regulate_date_format(end, force_format='date')) + quarter(0) - quarter(1)).strftime('%Y%m%d')
+
+    def paged(**kw) -> list:
+        pages, offset = [], 0
+        while True:
+            page = guard(name, dict(ts_code=ts_code), lambda ts_code:
+                         api(ts_code=ts_code, offset=offset, fields=fields, **kw))
+            if page.empty:
+                return pages
+            pages.append(page)
+            offset += len(page)
+            if not ts_code and offset >= max_offset:
+                raise RuntimeError(f'{name} {kw} reached offset {offset} = api max, truncated')
+
+    if ts_code:
+        pages = paged(start_date=start, end_date=end)
+    else:
+        pages = [p for period in pd.date_range(start, end, freq='QE').strftime('%Y%m%d') for bz_code in 'PDIS'
+                 for p in paged(period=period, type=bz_code)]
+    res = _concat_pages(pages, pd.DataFrame(columns=fields.split(',')))
+    logger_core.info(f'Downloaded {len(res)} rows from tushare: {name} with ts_code={ts_code}, '
+                     f'start_date={start}, end_date={end}, pages={len(pages)}')
+    no_cur = res['curr_type'].isna()
+    if no_cur.any():
+        warnings.warn(f'tushare {name}: dropped {int(no_cur.sum())} rows without curr_type '
+                      f'({sorted(set(res.loc[no_cur, "ts_code"]))[:5]})')
+        res = res[~no_cur]
+    res = _period_label(res, name)
+    return res.assign(currency=res['curr_type']).drop(columns='curr_type') if not res.empty else res
+
+
+def fina_mainbz_vip(**kwargs) -> pd.DataFrame:
+    """fina_mainbz 的 vip 接口(5000 积分)，参数一致，可不传 ts_code 按报告期区间拉全市场。"""
+    return fina_mainbz(_vip=True, **kwargs)
+
+
 def indicators(ts_code: str,
                rpt_date: str = None,
                start: str = None,

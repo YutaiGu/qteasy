@@ -311,6 +311,9 @@ TABLE_MASTERS = {
     'us_cashflow':
         ['us_cashflow', '美股现金流量表', 'report', 'E-US', 'q', '', '', ''],
 
+    'us_mainbz':
+        ['us_mainbz', '美股营收构成', 'report', 'E-US', 'q', '', '', ''],
+
     'hk_income':
         ['hk_income', '港股利润表', 'report', 'E-HK', 'q', '', '', ''],
 
@@ -687,15 +690,15 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'start_date', 'end_date', 'symbol', 'name', 'area', 'industry', 'fullname',
                         'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'is_hs', 'list_date', 'cur_code', 'src_error',
                         'in_pool', 'stock_daily', 'stock_adj_factor', 'stock_indicator', 'income', 'balance', 'cashflow',
-                        'forecast', 'express', 'disclosure_date', 'report_rc', 'dividend', 'split', 'equity_change'],
+                        'forecast', 'express', 'disclosure_date', 'report_rc', 'dividend', 'split', 'equity_change', 'fina_mainbz'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(6)', 'varchar(20)', 'varchar(10)', 'varchar(10)', 'text',
                         'text', 'varchar(40)', 'varchar(6)', 'varchar(6)', 'varchar(6)', 'varchar(2)', 'date', 'varchar(20)',
-                        'varchar(1)'] + ['varchar(1)'] * 14,
+                        'varchar(1)'] + ['varchar(1)'] * 15,
          'remarks':    ['证券代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '股票代码', '股票名称', '地域', '所属行业',
                         '股票全称', '英文全称', '拼音缩写', '市场类型', '交易所代码', '交易货币', '是否沪深港通',
                         '上市日期(改代码后 tushare 沿用旧代码的)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
-                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 13,
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 14,
          'prime_keys': [0, 1]
          },
 
@@ -768,15 +771,15 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'exchange', 'sector', 'industry', 'country', 'isin', 'cusip',
                         'list_date', 'cur_code', 'src_error',
                         'in_pool', 'us_stock_daily', 'us_stock_adj_factor', 'us_stock_indicator', 'us_split', 'us_dividend',
-                        'us_spinoff', 'us_equity_change', 'us_income', 'us_balance', 'us_cashflow'],
+                        'us_spinoff', 'us_equity_change', 'us_income', 'us_balance', 'us_cashflow', 'us_mainbz'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)',
                         'varchar(40)', 'varchar(80)', 'varchar(4)', 'varchar(12)', 'varchar(9)',
-                        'date', 'varchar(20)', 'varchar(1)'] + ['varchar(1)'] * 11,
+                        'date', 'varchar(20)', 'varchar(1)'] + ['varchar(1)'] * 12,
          'remarks':    ['股票代码', '起始日', '截止日(空为现在的行；退市的为最后交易日)', '公司名称', '交易所(NASDAQ/NYSE/AMEX/CBOE)',
                         '板块', '行业', '国家', 'ISIN(仅指数成分部分)', 'CUSIP(仅指数成分部分)',
                         '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
-                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 10,
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 11,
          'prime_keys': [0, 1]
         },
 
@@ -1163,6 +1166,17 @@ TABLE_SCHEMA = {
                         '项目名称(繁体，接口原文)', '期别(同 hk_income 同一截止日)', '累计(全为 1，年初累计)', '财年(同 hk_income)', '公告日期',
                         '收入', '成本', '毛利率', '货币'],
          'prime_keys': [0, 1, 2, 3]},
+
+    'us_mainbz':  # 美股营收构成(FMP revenue-product-segmentation / revenue-geographic-segmentation)：每个项目一行，期别、财年、累计同 us_income
+        {'columns':    ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'bz_code', 'bz_item',
+                        'fiscal_year', 'bz_sales'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'varchar(1)', 'varchar(200)',
+                        'varchar(4)', 'double'],
+         'remarks':    ['股票代码', '报告期(实际截止日，FMP 的 date)', '期别(同 us_income：Q1–Q4，FY 记 Y)',
+                        '累计(季度 0 / 年度 1)', '币种(FMP 的 reportedCurrency)', '来源(fmp)',
+                        '拆分方式(P 按产品 / D 按地区，同 fina_mainbz；取自哪个接口)', '项目名称(接口原文)', '财年(FMP 的 fiscalYear)', '收入'],
+         'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7]
+         },
 
     'us_earnings':  # 即将发布的财报(FMP earnings-calendar)：每个报告期一行，只存未来；report_date 可能是预估(confirmed=0)，改期后覆盖
         {'columns':    ['ts_code', 'end_date', 'report_date', 'report_time', 'fiscal_period', 'fiscal_year', 'confirmed',
@@ -1847,15 +1861,16 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1, 2]
          },
 
-    'fina_mainbz':  # 主营构成
-        {'columns':    ['ts_code', 'period', 'bz_item', 'end_date', 'ann_date',
-                        'bz_sales', 'bz_profit', 'bz_cost', 'curr_type', 'update_date'],
-         'dtypes':     ['varchar(9)', 'varchar(10)', 'varchar(100)', 'date', 'date',
-                        'double', 'double', 'double', 'varchar(10)', 'date'],
-         'remarks':    ['证券代码', '报告期(如2025Y/2025H1/2025Q1)', '主营业务名称', '财报报告期',
-                        '公告日期', '主营业务收入(元)', '主营业务利润(元)', '主营业务成本(元)',
-                        '货币代码', '更新时间'],
-         'prime_keys': [0, 1, 2]
+    'fina_mainbz':  # A 股主营构成(tushare fina_mainbz)：接口每行原样存，期别、财年、累计同 income
+        {'columns':    ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'bz_code', 'bz_item',
+                        'fiscal_year', 'update_flag', 'bz_sales', 'bz_profit', 'bz_cost'],
+         'dtypes':     ['varchar(9)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'varchar(1)', 'varchar(200)',
+                        'varchar(4)', 'varchar(1)', 'double', 'double', 'double'],
+         'remarks':    ['股票代码', '报告期', '期别(同 income：03 Q1 / 06 H1 / 09 Q3 / 12 Y)', '累计(全为 1，年初累计)',
+                        '币种(接口的 curr_type)', '来源(tushare)', '拆分方式(P 按产品 / D 按地区 / I 按行业 / S 按销售模式)',
+                        '项目名称(接口原文，含合计、抵销等行)', '财年(同 income，自然年)', '更新标识(0 未修改 / 1 更正过)',
+                        '收入', '利润', '成本'],
+         'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7]
          },
 
     'report_rc':  # 券商卖方盈利预测

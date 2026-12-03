@@ -1929,8 +1929,10 @@ TUSHARE_API_MAP = {
         [['disclosure_date', 'none', 'none', 'none', '', 'C', '30'],
          ['disclosure_date', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
 
-    'fina_mainbz':
-        ['fina_mainbz', 'ts_code', 'table_index', 'stock_basic', '', 'Y', ''],
+    'fina_mainbz':  # [已审 20261203] fina_mainbz_vip(5000 积分)全市场，fina_mainbz 只能逐股(文档)：start_date/end_date 按报告期过滤、两端包含(实测)；
+        # offset 翻页稳定，越界返回空页(实测)；不传 type 返回全部拆分方式(实测)
+        [['fina_mainbz_vip', 'none', 'none', 'none', '', 'C', '365'],
+         ['fina_mainbz', 'ts_code', 'table_index', 'stock_basic', '', 'C', '']],
 
     'report_rc':  # [已审 20261129] start/end 按 report_date 过滤；全市场逐天按 report_date 时点请求、offset 翻页取全
         # (稳定，越界返回空页；单天可超单次上限 5000 行，2023-08-29 共 5172 行)
@@ -2337,6 +2339,14 @@ FMP_API_MAP = {
         [['us_balance_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic'],
          # balance-sheet-statement：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
          ['us_balance', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
+
+    'us_mainbz':  # [已审 20261203]
+        # latest-financial-statements：与 us_income 同一个接口
+        [['us_mainbz_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic'],
+         # 函数内串两个接口，等价于两行：
+         # revenue-product-segmentation     ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：传不传 limit=1000 条数相同(实测)
+         # revenue-geographic-segmentation  ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：同上
+         ['us_mainbz', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 
     'us_dividend':  # [已审 20261005]
          # dividends-calendar：from/to 两端包含，≤90天；≤4000条，截断时混入区间外的行，全球一周约 1800 条(2026 实测)，按 6 天分段免切；返回全球股票
