@@ -181,7 +181,7 @@ def _shr_securities(codes: list) -> pd.DataFrame:
 
 
 def us_renames(start: str = None, end: str = None) -> dict:
-    """旧代码 → 新代码，给 VONE 持仓换代码用(持仓约一个月才更新，改了名的还是旧代码)：本地 us_stock_basic 已接上的
+    """旧代码 → 新代码，给 VTI 持仓换代码用(持仓更新滞后，改了名的还是旧代码)：本地 us_stock_basic 已接上的
     (旧代码没被别的证券接着用)，加上 actions 在 [start, end] 内的改代码(tickerchangefrom：ticker 新、contraticker 旧)；
     同一旧代码改过几次(代码被重用)，最近的一次为准。"""
     from qteasy import QT_DATA_SOURCE

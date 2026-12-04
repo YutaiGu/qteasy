@@ -195,13 +195,13 @@ def us_stock_basic(exchange: str = 'ALL', start: str = None, end: str = None, **
 
 
 def _us_pool(exchange: str = 'ALL', renames: dict = None) -> pd.DataFrame:
-    """美股股票池：(VONE 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
+    """美股股票池：(VTI 持仓 ∩ screener) ∪ 在美国上市、市值 ≥ $2B 的外国公司(含 ADR)。
 
-    VONE(Vanguard Russell 1000 ETF)跟踪 Russell 1000(美国公司，按市值取前约 1000 只，无盈利等偏好)；持仓与
+    VTI(Vanguard Total Stock Market ETF)跟踪 CRSP 美国全市场指数(约 3500 只，20261204 换掉 VONE/Russell 1000)；持仓与
     screener(NASDAQ、NYSE、AMEX、CBOE 四个交易所、在交易、非 ETF/基金、含全部股份类别)交叉认证，去掉现金、CVR、托管、OTC 等非交易所股票。
-    名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VONE 持仓(外国公司部分为空)，
+    名称、交易所、行业、国家取自 screener；ISIN、CUSIP 取自 VTI 持仓(外国公司部分为空)，
     同一代码有多行时(正股与附带的 CVR/权证共用代码)取权重最大的一行，即正股本身。
-    VONE 持仓约一个月才更新，改了名的还是旧代码：交叉前按 renames(旧代码 → 新代码，可能改过几次)换成新代码；
+    ETF 持仓更新滞后，改了名的还是旧代码：交叉前按 renames(旧代码 → 新代码，可能改过几次)换成新代码；
     screener 里还有的代码不换(旧代码被别的公司接着用了)。
     exchange 为 ALL / 空时不过滤，否则只返回该交易所的股票。
     """
@@ -209,7 +209,7 @@ def _us_pool(exchange: str = 'ALL', renames: dict = None) -> pd.DataFrame:
     foreign_min_cap = 2_000_000_000   # 约 140 亿人民币；20261011 由 $5B 下调，外国公司 330 → 466 只
 
     holdings = pd.DataFrame(guard('etf/holdings', dict(), lambda:
-                                  _fmp_get('etf/holdings', symbol='VONE')))
+                                  _fmp_get('etf/holdings', symbol='VTI')))
     rows, page = [], 0
     while True:  # company-screener 按 page 翻到空页，页大小由接口默认
         data = guard('company-screener', dict(), lambda:
@@ -221,7 +221,7 @@ def _us_pool(exchange: str = 'ALL', renames: dict = None) -> pd.DataFrame:
         page += 1
     screener = pd.DataFrame(rows)
     if holdings.empty or screener.empty:
-        raise ValueError('etf/holdings(VONE) or company-screener returned no data')
+        raise ValueError('etf/holdings(VTI) or company-screener returned no data')
     screener = screener.drop_duplicates('symbol').set_index('symbol')
 
     def current(code):

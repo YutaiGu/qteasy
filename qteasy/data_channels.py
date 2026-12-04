@@ -2231,7 +2231,7 @@ FMP_API_MAP = {
         ['us_trade_calendar', 'none', 'none', '', '', 'Y', ''],
 
     'us_stock_basic':  # [已审 20261129] 函数内串四个接口，等价于四行：
-        # etf/holdings(VONE)      ['symbol', 'list', 'VONE', '', 'C', '']：api 只认 symbol，自保
+        # etf/holdings(VTI)       ['symbol', 'list', 'VTI', '', 'C', '']：api 只认 symbol，自保
         # company-screener        ['exchange', 'list', 'NASDAQ,NYSE,AMEX,CBOE', '', 'C', '']：按 page 翻到空页
         # Sharadar tickers        ['ticker', 'list', '', '', 'C', '']：一次 ≤30 只、逗号连接 ≤200 字符(超出返回 400)，每只 ≤5 行，自保
         # Sharadar actions        ['none', 'none', '', '', 'Y', '']：只取 tickerchangefrom，同 us_split 的接口；声明全量不查
