@@ -514,6 +514,15 @@ class TestChannels(unittest.TestCase):
                 ]
         )
 
+        # 跨度正好整除：不切出单独一天 [end, end](crypto_1min 日更 20261128-20261204 曾因此失败)
+        self.assertEqual(
+                _parse_additional_time_args('2', '20261128', '20261204'),
+                [{'start': '20261128', 'end': '20261130'}, {'start': '20261130', 'end': '20261202'},
+                 {'start': '20261202', 'end': '20261204'}]
+        )
+        self.assertEqual(_parse_additional_time_args('2', '20261204', '20261204'),
+                         [{'start': '20261204', 'end': '20261204'}])
+
         print('\n[TestChannels] ensure_date_sequence defaults when refill dates are None')
         start_dt, end_dt = _ensure_date_sequence('19700101', None, None)
         print(' normalized start:', start_dt, ' end:', end_dt)

@@ -664,16 +664,29 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE as ds
-    raw = ds.read_security_data('us_stock_daily', shares=ts_code, primary_key_in_index=False)
-    if raw.empty:
+    events = {table: ds.read_security_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+              for table in ('us_split', 'us_dividend', 'us_spinoff')}
+    dates = [pd.to_datetime(df['ex_date']) for df in events.values() if not df.empty]
+    if not dates:   # 日更时绝大多数股票区间里没有事件，价格都不用读
         return pd.DataFrame()
-    close = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
+    first = min(d.min() for d in dates)
+
+    def closes(since):
+        raw = ds.read_security_data('us_stock_daily', shares=ts_code, start=since, end='21001231',
+                                    primary_key_in_index=False)
+        return raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
+    # 只读最早事件前几天起的价格(跨过周末)；那几天没价格(停牌、新上市)时才读全段，才知道本地第一天，结果与读全段相同
+    close = closes((first - pd.Timedelta(days=7)).strftime('%Y%m%d'))
+    if close.empty or close.index[0] > first:
+        close = closes('19000101')
+    if close.empty:
+        return pd.DataFrame()
     basic = ds.read_security_data('us_stock_basic', shares=ts_code, primary_key_in_index=False)
     listed = pd.to_datetime(basic.loc[basic['end_date'].isna(), 'list_date']).max() if not basic.empty else pd.NaT
     listed = pd.Timestamp.min if pd.isna(listed) else listed
 
     def read(table):  # 事件归到下一个交易日；超出本地价格的、上市日及之前的不写
-        df = ds.read_security_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+        df = events[table]
         if df.empty:
             return df
         date = pd.to_datetime(df['ex_date'])

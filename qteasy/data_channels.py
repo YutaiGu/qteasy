@@ -1401,6 +1401,9 @@ def _parse_additional_time_args(chunk_size, start_date, end_date) -> list:
                                                  end=end_date,
                                                  freq=f'{chunk_size}d'
                                                  ).strftime('%Y%m%d'))
+    if len(start_end_chunk_lbounds) > 1 and start_end_chunk_lbounds[-1] == end_date.strftime('%Y%m%d'):
+        # 跨度正好整除时最后一块是 [end, end]：前一块已含 end，单独这一天 guard 证明不了完整(DOWNLOAD_DESIGN #11)
+        start_end_chunk_lbounds.pop()
     start_end_chunk_rbounds = start_end_chunk_lbounds[1:]
 
     start_end_chunk_rbounds.append(end_date.strftime('%Y%m%d'))
