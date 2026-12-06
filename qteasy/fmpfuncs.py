@@ -15,11 +15,13 @@
 import time
 import warnings
 import requests
+import numpy as np
 import pandas as pd
 
 from qteasy._arg_validators import QT_CONFIG
 from qteasy.__init__ import logger_core
-from qteasy.utilfuncs import is_market_trade_day, regulate_date_format, to_timezone_datetime, get_current_timezone_datetime
+from qteasy.utilfuncs import is_market_trade_day, regulate_date_format, to_timezone_datetime, get_current_timezone_datetime, \
+    later_factor
 from qteasy import api_guard
 from qteasy.api_guard import guard, cached_request
 
@@ -491,10 +493,9 @@ def crypto_daily(ts_code: str = None,
     return us_stock_daily(ts_code, start, end).rename(columns={'vol': 'amount'})
 
 
-def _fmp_indicator(ts_code: str, start: str, end: str, daily_table: str) -> pd.DataFrame:
-    """每日市值(FMP historical-market-capitalization，交易币种)，[start, end] 左右闭；总股本 = 市值 / 本地日线表的
-    当日收盘价(不复权)。FMP 的市值是股价 × 最近一期财报股本，拆股日调整、财报发布日切换，期中增发反映不出来。
-    其他列(复权因子、流通股本、换手率)FMP 没有，留空。
+def _fmp_indicator(ts_code: str, start: str, end: str) -> pd.DataFrame:
+    """每日市值(FMP historical-market-capitalization，交易币种)，[start, end] 左右闭。FMP 的市值是股价 × 最近一期财报股本，
+    拆股日调整、财报发布日切换，期中增发反映不出来。其他列(流通股本、换手率)FMP 没有，留空；每日股本在 D 表，不重复存。
     """
     start = regulate_date_format(start, force_format='date') if start else None
     end = regulate_date_format(end, force_format='date') if end else None
@@ -504,27 +505,20 @@ def _fmp_indicator(ts_code: str, start: str, end: str, daily_table: str) -> pd.D
                  fmt='%Y-%m-%d')
     if not data:
         return pd.DataFrame()
-    from qteasy import QT_DATA_SOURCE
-    res = pd.DataFrame({'ts_code': ts_code, 'trade_date': pd.to_datetime(pd.DataFrame(data)['date']),
-                        'total_mv': pd.DataFrame(data)['marketCap'].astype('float64')})
-    daily = QT_DATA_SOURCE.read_security_data(daily_table, shares=ts_code, start=start, end=end,
-                                              primary_key_in_index=False)
-    if not daily.empty:
-        close = daily.assign(trade_date=pd.to_datetime(daily['trade_date'])).set_index('trade_date')['close']
-        res['total_share'] = res['total_mv'] / res['trade_date'].map(close).astype('float64')
-    return res
+    return pd.DataFrame({'ts_code': ts_code, 'trade_date': pd.to_datetime(pd.DataFrame(data)['date']),
+                         'total_mv': pd.DataFrame(data)['marketCap'].astype('float64')})
 
 
 def us_stock_indicator(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
-    return _fmp_indicator(ts_code, start, end, 'us_stock_daily')
+    return _fmp_indicator(ts_code, start, end)
 
 
 def hk_stock_indicator(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
-    return _fmp_indicator(ts_code, start, end, 'hk_stock_daily')
+    return _fmp_indicator(ts_code, start, end)
 
 
 def us_stock_daily_adj(ts_code: str = None,
@@ -950,9 +944,9 @@ def _us_latest_statements(table: str, start: str, end: str, api: str = None) -> 
 
 
 def us_income_latest(start: str = None, end: str = None) -> pd.DataFrame:
-    """最近有新财报的美股的利润表(见 _us_latest_statement_codes，只取财报)，加上 earnings-calendar 的 eps_adjusted(见 _fmp_eps)"""
-    res = _us_latest_statements('us_income', start, end, api='_us_income_statements')
-    return _with_eps(res, _fmp_eps('USD', 'us_stock_basic', start=start, end=end))
+    """最近有新财报的美股的利润表(见 _us_latest_statement_codes，只取财报)，加上 earnings-calendar 的 eps_adjusted(见 _fmp_eps，换成原始值见 _eps_original)"""
+    res = _us_latest_statements('us_income', start, end, api='_us_income_rows')
+    return _eps_original(_with_eps(res, _fmp_eps('USD', 'us_stock_basic', start=start, end=end)), 'us_income')
 
 
 def us_balance_latest(start: str = None, end: str = None) -> pd.DataFrame:
@@ -1268,11 +1262,11 @@ def hk_split_calendar(start: str = None, end: str = None) -> pd.DataFrame:
 
 
 def _fmp_eps(currency: str, basic_table: str = None, ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """FMP 的调整后 EPS(epsActual)，整理成财报表的行，只有 eps_adjusted 一列有值，写入用 patch。
+    """FMP 的调整后 EPS(epsActual)，整理成财报表的行，只有 eps_adjusted 一列有值，写入用 patch；另带发布日 _release(不入库)。
 
     传 ts_code 用 earnings(逐股，全部历史)，否则用 earnings-calendar(全市场，发布日在 [start - 30 天, end] 内的：
     epsActual 发布后陆续补齐，实测约 2 周填到 98%)。两个接口字段相同。主键照接口：periodEnding、fiscalPeriod
-    (只有 Q1–Q4，cumulative 0)；币种是上市地货币(美股 USD，外国公司按 ADR 计；港股 HKD)，和报告币种相同时与财报
+    (只有 Q1–Q4，cumulative 0)；币种是上市地货币(美股 USD，外国公司按 ADR 计)，和报告币种相同时与财报
     同一行，不同时单独成行。还没有 epsActual 的不写。缺发布日、periodEnding，结账日晚于发布日，期别不是 Q1–Q4，同一期多条的，
     是数据源自己的脏数据，丢弃(多条留第一条)并警告。
     """
@@ -1332,6 +1326,7 @@ def _fmp_eps(currency: str, basic_table: str = None, ts_code: str = None, start:
         'source':       'fmp',
         'fiscal_year':  raw['fiscalYear'].map(lambda y: None if pd.isna(y) else str(int(y))),
         'eps_adjusted': raw['epsActual'].astype('float64'),
+        '_release':     to_timezone_datetime(raw['date'], 'America/New_York'),
     }).reset_index(drop=True)
 
 
@@ -1343,13 +1338,50 @@ def _with_eps(statements: pd.DataFrame, eps: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([statements, eps], ignore_index=True).groupby(pk, sort=False, dropna=False).first().reset_index()
 
 
+def _eps_original(rows: pd.DataFrame, local_table: str = None) -> pd.DataFrame:
+    """美股 eps_adjusted 换成原始值：FMP earnings 给的是按之后的拆股调整过的最新值，乘这一行的拆股因子 split_factor。
+
+    这一行没有因子的(只有 eps_adjusted 的行、EPS 股数都空的行)用 later_factor 现算存进 split_factor，日期按这一行的
+    filing_date；没有的(只有 eps_adjusted)取本地 local_table 同一行的 filing_date(日更：财报行可能已先入库)，再没有用发布日。
+    """
+    rows = rows.copy()
+    release = rows.pop('_release') if '_release' in rows else pd.Series(pd.NaT, index=rows.index)
+    if rows.empty or 'eps_adjusted' not in rows:
+        return rows
+    for col, empty in (('split_factor', np.nan), ('filing_date', pd.NaT)):
+        if col not in rows:
+            rows[col] = empty
+    need = rows['eps_adjusted'].notna() & rows['split_factor'].isna()
+    day = rows['filing_date']
+    if local_table and (need & day.isna()).any():
+        from qteasy import QT_DATA_SOURCE
+        pk = ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source']
+        ask = rows[need & day.isna()]
+        local = QT_DATA_SOURCE.read_table_data(local_table, shares=sorted(set(ask['ts_code'])),
+                                               start=ask['end_date'].min().strftime('%Y%m%d'),
+                                               end=ask['end_date'].max().strftime('%Y%m%d'))
+        if not local.empty:
+            local = local['filing_date'].dropna()
+            day = day.fillna(pd.Series([local.get(tuple(k)) for k in rows[pk].itertuples(index=False)],
+                                       index=rows.index, dtype='datetime64[ns]'))
+    day = day.fillna(release)
+    rows.loc[need, 'split_factor'] = later_factor(rows.loc[need, 'ts_code'], day[need], 'us', 'AE')
+    rows['eps_adjusted'] = rows['eps_adjusted'] * rows['split_factor']
+    return rows
+
+
 def us_income(ts_code: str = None,
               start: str = None,
               end: str = None) -> pd.DataFrame:
-    """从 FMP income-statement 接口下载美股利润表，加上 earnings 的 eps_adjusted(见 _fmp_eps)。"""
+    """从 FMP income-statement 接口下载美股利润表，加上 earnings 的 eps_adjusted(见 _fmp_eps，换成原始值见 _eps_original)。"""
     if ts_code is None:
         return pd.DataFrame()
-    return _with_eps(_us_income_statements(ts_code), _fmp_eps('USD', ts_code=ts_code))
+    return _eps_original(_with_eps(_us_income_rows(ts_code), _fmp_eps('USD', ts_code=ts_code)))
+
+
+def _us_income_rows(ts_code: str) -> pd.DataFrame:
+    """美股利润表的行：FMP income-statement，EPS、加权股数换成原始值(见 _as_reported_shares)。"""
+    return _as_reported_shares(ts_code, _us_income_statements(ts_code))
 
 
 def _us_income_statements(ts_code: str) -> pd.DataFrame:
@@ -1400,6 +1432,80 @@ def _us_income_statements(ts_code: str) -> pd.DataFrame:
         'bottom_line_net_income': i.get('bottomLineNetIncome'),
     } for i in items]
     return pd.DataFrame(rows)  # 金额为报告原币，见 currency 列
+
+
+def _as_reported_shares(ts_code: str, rows: pd.DataFrame) -> pd.DataFrame:
+    """EPS、加权股数换成原始值(公司当时公布的)：income-statement 的这四列按之后的拆股调整过，以后还会变。
+
+    Q1–Q3、Y：照 income-statement-as-reported(SEC XBRL 原值)按(截止日, 期别)替换；as-reported 没有的(2009 年前、
+    按国际准则申报的外国公司、缺标签)写空。as-reported 的 Q4 是 FMP 用全年减前三季算的，EPS、加权股数不能相减，不用。
+    Q4 = 全年 − 同一财年之前各期(前三季，或半年报公司的上半年)，按时间区间算：
+        区间：各期从上一期截止日次日起，第一期从上一年报截止日次日起，Q4 到年报截止日
+        股数：先用拆股因子(utilfuncs.later_factor，A、E)把之前各期换到年报披露时的口径，
+              Q4 加权股数 = (全年天数 × 全年股数 − Σ 各期天数 × 各期股数) ÷ Q4 天数(全年股数是按天加权的平均)
+        EPS = (全年净利润 − Σ 各期净利润) ÷ Q4 加权股数；净利润用归属普通股的(EPS 的分子)，没有这个标签用净利润
+    基本、稀释各算一遍；缺上一年报、之前各期不全(不是前三季也不是只有上半年)、任一项为空的，Q4 写空。
+    split_factor = F(提交日, 下载日]，Q4 取年报的；这四列都空的行为空。
+    as-reported 自己的错照存(多类股公司混了股类：BRK-B 2023 Q1 是 A 股的 EPS 和股数)：没有确定的条件识别，
+    EPS × 股数 = 净利润 的分子口径因公司而异(优先股、两类法)，不能当判据。
+    """
+    tags = {   # 列: XBRL 标签，前一个没有用后一个(BasicAndDiluted 是基本、稀释同一个数)
+        'basic_eps':      ('earningspersharebasic', 'earningspersharebasicanddiluted'),
+        'diluted_eps':    ('earningspersharediluted', 'earningspersharebasicanddiluted'),
+        'shares_out':     ('weightedaveragenumberofsharesoutstandingbasic',
+                           'weightedaveragenumberofshareoutstandingbasicanddiluted'),
+        'shares_out_dil': ('weightedaveragenumberofdilutedsharesoutstanding',
+                           'weightedaveragenumberofshareoutstandingbasicanddiluted'),
+        'profit':         ('netincomelossavailabletocommonstockholdersbasic', 'netincomeloss'),
+        'profit_dil':     ('netincomelossavailabletocommonstockholdersdiluted',
+                           'netincomelossavailabletocommonstockholdersbasic', 'netincomeloss'),
+    }
+    cols = ['basic_eps', 'diluted_eps', 'shares_out', 'shares_out_dil']
+    if rows.empty:
+        return rows
+    found = {}
+    for period in ('annual', 'quarter'):
+        data = guard('income-statement-as-reported', dict(ts_code=ts_code), lambda ts_code:
+                     _fmp_get('income-statement-as-reported', symbol=ts_code, period=period, limit=1000))
+        if len(data) >= 1000:
+            raise RuntimeError(f'income-statement-as-reported {ts_code} {period} returned {len(data)} rows = api max, '
+                               f'may be incomplete')
+        for item in data:
+            label = 'Y' if item.get('period') == 'FY' else item.get('period')
+            if label not in ('Q1', 'Q2', 'Q3', 'Y'):
+                continue
+            values = item.get('data') or {}
+            found[(to_timezone_datetime(item.get('date'), 'America/New_York'), label)] = \
+                {col: next((values[t] for t in names if values.get(t) is not None), np.nan) for col, names in tags.items()}
+    ar = pd.DataFrame([found.get((e, p), {}) for e, p in zip(rows['end_date'], rows['period'])],
+                      index=rows.index).reindex(columns=list(tags)).astype('float64')
+    rows = rows.copy()
+    rows[cols] = ar[cols].where(rows['period'] != 'Q4')
+
+    single = (rows['cumulative'] == 0) & (rows['period'] != 'Q4')
+    factor = pd.Series(later_factor([ts_code] * len(rows), rows['filing_date'], 'us', 'AE'), index=rows.index)
+    for i in rows.index[(rows['period'] == 'Q4') & (rows['cumulative'] == 0)]:
+        end, currency = rows.at[i, 'end_date'], rows.at[i, 'currency']
+        same = rows['currency'] == currency
+        year = rows.index[same & (rows['cumulative'] == 1) & (rows['end_date'] == end)]
+        earlier = rows.loc[same & (rows['cumulative'] == 1) & (rows['end_date'] < end), 'end_date']
+        if len(year) != 1 or earlier.empty:
+            continue
+        y, start = year[0], earlier.max()
+        prior = rows[same & single & (rows['end_date'] > start) & (rows['end_date'] < end)].sort_values('end_date')
+        if tuple(prior['period']) not in (('Q1', 'Q2', 'Q3'), ('Q2',)):
+            continue
+        bounds = [start, *prior['end_date'], end]
+        days = pd.Series([(b - a).days for a, b in zip(bounds[:-1], bounds[1:])], index=[*prior.index, i])
+        to_year = factor[prior.index] / factor[y]   # 之前各期的股数换到年报披露时的口径
+        for eps, shares, profit in (('basic_eps', 'shares_out', 'profit'), ('diluted_eps', 'shares_out_dil', 'profit_dil')):
+            w = ((days.sum() * ar.at[y, shares] - (days[prior.index] * ar.loc[prior.index, shares] * to_year).sum())
+                 / days[i])
+            p = ar.at[y, profit] - ar.loc[prior.index, profit].sum(min_count=len(prior))
+            rows.at[i, shares], rows.at[i, eps] = w, p / w
+        factor[i] = factor[y]   # Q4 是年报披露时的口径
+    rows['split_factor'] = factor.where(rows[cols].notna().any(axis=1))
+    return rows
 
 
 def us_balance(ts_code: str = None,
@@ -1490,13 +1596,13 @@ def hk_balance_debt(ts_code: str = None, start: str = None, end: str = None) -> 
 
 
 def hk_income_da(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """港股 hk_income 里 FMP 的行(source fmp)：只有 da、ebitda、ebit(理杏仁利润表没有折旧摊销)，加上 earnings 的
-    eps_adjusted(HKD，见 _fmp_eps)。照 FMP 自己的期别、币种落库，与理杏仁的行各占一行，读取时再拼。"""
+    """港股 hk_income 里 FMP 的行(source fmp)：只有 da、ebitda、ebit(理杏仁利润表没有折旧摊销)。
+    照 FMP 自己的期别、币种落库，与理杏仁的行各占一行，读取时再拼。FMP earnings 的 eps_adjusted 不存：港股同一只股票里
+    按之后拆股调过的和没调过的交错，币种也混(有的换成港币，有的是报告币种)，分不出来；non-GAAP 用理杏仁的非 IFRS 净利润。"""
     if ts_code is None:
         return pd.DataFrame()
     res = _us_income_statements(ts_code)
-    res = res if res.empty else res[_HK_KEEP + ['da', 'ebitda', 'ebit']]
-    return _with_eps(res, _fmp_eps('HKD', ts_code=ts_code))
+    return res if res.empty else res[_HK_KEEP + ['da', 'ebitda', 'ebit']]
 
 
 def us_cashflow(ts_code: str = None,

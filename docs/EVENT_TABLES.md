@@ -139,13 +139,13 @@ ABC 全部照表，不按复权价改：A 只读 split 行与原先按复权价�
 ## 5. 落库：只用 Sharadar，存进去的值不再变，ABC 照表
 
 - Sharadar 的事件表、复权价、市值按同一套逻辑算，正常处理即可：分红金额、分拆比例和价值、开高低量都按之后的拆股调整过，
-  下载时乘回当时的值直接写最终表，不存原样表。只乘 split：ADR 比例变化（adrratiosplit）那天 ADS 价不变，Sharadar 不调整
+  下载时乘回当时的值直接写最终表，乘的因子(utilfuncs.later_factor，只算 A)存每行 split_factor，接口原值可由它反算。只乘 split：ADR 比例变化（adrratiosplit）那天 ADS 价不变，Sharadar 不调整
   （AZN 2026-02 拆股 0.5 同日 ADR 比例 2，两个都乘就抵消了拆股）。ADR 的价格、股本、每股金额都按 ADS。它的复权比率 = 拆股比例 × (1 + 当天现金 ÷ 当天原始收盘)。
 - ABC 照表写入，不拿复权价核对：同一时刻复权价按表算，核对发现不了表错（4.2）。
 
 ```
 us_stock_daily      收盘 = closeunadj；开高低、成交量换回当天的值
-us_stock_indicator  市值；每日股本 = 市值 ÷ 收盘
+us_stock_indicator  市值；每日股本不存，取 D 表不晚于当天的最新一行(与 市值 ÷ 收盘 一致)
 D us_equity_change  一天一类变动一行，只有两类：校准 = 10-Q/10-K 申报日 sharesbas × sharefactor（乘回拆股）；拆合股 = 上一行 × (比例 − 1)
                     同一天先拆股后校准，两行的总股本都是当天最后的
                     财报取季度 ARQ + 年度 ARY：只交 20-F 的外国公司只有 ARY（本地 78 只，75 只逐日与市值一致）

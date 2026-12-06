@@ -995,9 +995,10 @@ TABLE_SCHEMA = {
          },
 
     'us_daily': # 美股日线行情表(不复权，交易所原始价格)
-        {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol'],
-         'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double'],
-         'remarks':    ['股票代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(股)'],
+        {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol', 'split_factor'],
+         'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double', 'double'],
+         'remarks':    ['股票代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(股)',
+                        '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 开高低 ÷ F、成交量 × F；源给原始值为空)'],
          'prime_keys': [0, 1]
          },
 
@@ -1059,7 +1060,7 @@ TABLE_SCHEMA = {
                         'basic_eps', 'diluted_eps', 'eps_adjusted', 'shares_out', 'shares_out_dil',
                         'admin_exp', 'sell_exp', 'other_expenses', 'net_interest_income', 'non_oper_income_ex_int',
                         'discontinued_net_profit', 'other_adj_net_income', 'net_income_deductions',
-                        'bottom_line_net_income'],
+                        'bottom_line_net_income', 'split_factor'],
          'dtypes':     ['varchar(20)', 'date', 'varchar(2)', 'tinyint', 'varchar(4)', 'varchar(10)', 'date', 'varchar(4)',
                         'double', 'double', 'double',
                         'double', 'double', 'double', 'double',
@@ -1069,29 +1070,32 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double', 'double', 'double',
                         'double', 'double', 'double',
-                        'double'],
+                        'double', 'double'],
          'remarks':    ['股票代码', '报告期(实际截止日)', '期别(FMP 的 period：Q1–Q4，FY 记 Y；半年报公司只有 Q2 / Q4，是半年值)', '累计(1 年初累计 / 0 只含本期；季度 0，年度 1)', '币种(财报金额是报告币种；eps_adjusted 是上市地货币，和报告币种不同时单独成行)', '来源(fmp)', '提交日期', '财年(公司自报，FMP 的 fiscalYear 原样)',
                         '营业收入', '营业成本', '毛利润',
                         '研发费用', '销售管理费用', '运营费用', '总成本费用',
                         '利息收入', '利息支出', '折旧摊销', 'EBITDA', 'EBIT',
                         '营业利润', '其他非营业净收益', '税前利润', '所得税',
                         '持续经营净利润', '净利润',
-                        'EPS', '稀释EPS', '调整后EPS(FMP earnings 的 epsActual：公司口径，上市地货币；美股按 ADR 计)', '加权股数', '稀释加权股数',
+                        'EPS', '稀释EPS', '调整后EPS(FMP earnings 的 epsActual：公司口径，上市地货币；美股按 ADR 计；原始值，接口原值 = 本列 ÷ split_factor)', '加权股数', '稀释加权股数',
                         '管理费用(G&A)', '销售费用(S&M)', '其他营业费用', '净利息收入', '非营业收益(不含利息)',
-                        '终止经营净利润', '净利润其他调整', '净利润扣减项', '最终净利润(bottom line)'],
+                        '终止经营净利润', '净利润其他调整', '净利润扣减项', '最终净利润(bottom line)',
+                        '拆股因子(EPS、加权股数、eps_adjusted 的 F(提交日, 下载日]，A、E；Q4 取年报的，只有 eps_adjusted 的行按发布日：最新值 = 每股 ÷ F、股数 × F；这几列都空的行为空)'],
          'prime_keys': [0, 1, 2, 3, 4, 5]},
 
     'us_dividend':
-        {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'currency', 'ann_date', 'record_date', 'pay_date'],
-         'dtypes':     ['varchar(20)', 'date', 'double', 'varchar(6)', 'date', 'date', 'date'],
-         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日', '股权登记日', '派息日'],
+        {'columns':    ['ts_code', 'ex_date', 'cash_div_tax', 'currency', 'ann_date', 'record_date', 'pay_date', 'split_factor'],
+         'dtypes':     ['varchar(20)', 'date', 'double', 'varchar(6)', 'date', 'date', 'date', 'double'],
+         'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日', '股权登记日', '派息日',
+                        '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 每股分红 ÷ F；源给原始值为空)'],
          'prime_keys': [0, 1]},
 
     'us_equity_change':  # 股本变动：一天一类变动一行；每日股本 = 不晚于当天的最新一行的 total_share
-        {'columns':    ['ts_code', 'change_date', 'change_type', 'change_shares', 'total_share'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double', 'double'],
+        {'columns':    ['ts_code', 'change_date', 'change_type', 'change_shares', 'total_share', 'split_factor'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double', 'double', 'double'],
          'remarks':    ['股票代码', '变动日期', '变动类型(拆合股/回购注销/增发/激励/转股/校准/其他；校准 = 数据源只给总股本，变动股数是期间净额)',
-                        '这一类变动的股数(增为正，减为负；没有上一行时为空)', '当天全部变动之后的总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)'],
+                        '这一类变动的股数(增为正，减为负；没有上一行时为空)', '当天全部变动之后的总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)',
+                        '拆股因子(源给拆股调整后的股数时入库除回用的 F：校准行接口原值 = 总股本 × F；源给原始值为空)'],
          'prime_keys': [0, 1, 2]},
 
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
@@ -1101,9 +1105,10 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]},
 
     'us_spinoff':  # 分拆上市：股数不变，价格跌掉分出去的价值；同日可分出多家子公司
-        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency', 'ann_date'],
-         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date'],
-         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日'],
+        {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency', 'ann_date', 'split_factor'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date', 'double'],
+         'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日',
+                        '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 股数、价值 ÷ F；源给原始值为空)'],
          'prime_keys': [0, 1, 2]},
 
     'us_allotment':  # 供股(配股)：低于市价向老股东配售新股；复权乘 前收 ÷ 理论除权价，理论除权价 = (前收 + ratio × price) ÷ (1 + ratio)
@@ -1144,9 +1149,9 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]},
 
     'hk_income':  # 港股：us_income 的列(理杏仁能对上的科目填进去) + 理杏仁 ps.* 其余科目(列名 ps_代码)
-        {'columns':    ["ts_code", "end_date", "period", "cumulative", "currency", "source", "filing_date", "fiscal_year", "revenue", "oper_cost", "gross_profit", "rd_exp", "sga_expense", "operating_expense", "cost_and_expense", "interest_income", "interest_expense", "da", "ebitda", "ebit", "operating_income", "other_income", "total_profit", "income_tax", "continued_net_profit", "n_income_attr_p", "basic_eps", "diluted_eps", "eps_adjusted", "shares_out", "shares_out_dil", "admin_exp", "sell_exp", "other_expenses", "net_interest_income", "non_oper_income_ex_int", "discontinued_net_profit", "other_adj_net_income", "net_income_deductions", "bottom_line_net_income", "ps_oi", "ps_ii", "ps_faci", "ps_or", "ps_ie", "ps_face", "ps_fe", "ps_nfceg", "ps_sbcc", "ps_iifaajv", "ps_iifa", "ps_iifjv", "ps_ivi", "ps_ciofv", "ps_fvcoip", "ps_ailor", "ps_cilor", "ps_ooi", "ps_ooe", "ps_npatshaoehopc", "ps_npatmsh", "ps_adddicwrornci", "ps_nonifrs_op", "ps_nonifrs_opatoehopc", "ps_tci", "ps_tciatshaoehopc", "ps_tciatoshopc", "ps_tciatmsh", "ps_tciatrnci", "ps_natooci", "ps_da", "ps_da_om", "ps_ra", "ps_nfaci", "ps_ep", "ps_tas", "ps_oail", "ps_nfifb", "ps_nfifib", "ps_nfifam", "ps_oic", "ps_ei", "ps_adi", "ps_ir", "ps_iifb", "ps_nbii", "ps_nifaci", "ps_s", "ps_ce", "ps_crcfri", "ps_iiicr", "ps_irrcfri", "ps_phdrfpip", "ps_rie", "ps_faceoio", "ps_ise", "ps_aoripp", "ps_arfri", "ps_iifefici", "ps_nrifefrich", "ps_iefb", "ps_nbie", "ps_niface", "ps_ercfri", "ps_poe", "ps_mpf", "ps_npi", "ps_twuh", "ps_tda", "ps_dtuh", "audit_opinion"],
-         'dtypes':     ["varchar(20)", "date", "varchar(2)", "tinyint", "varchar(4)", "varchar(10)", "date", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "varchar(60)"],
-         'remarks':    ["股票代码", "报告期(实际截止日)", "期别(理杏仁按 reportType：Q1–Q4，半年 H1 / H2；FMP：Q1–Q4 / Y)", "累计(1 年初累计 / 0 只含本期)", "币种(财报金额是报告币种；eps_adjusted 是上市地货币，和报告币种不同时单独成行)", "来源(lixingren / fmp，各占一行)", "提交日期", "财年(FMP 行：公司自报，FMP 的 fiscalYear 原样；理杏仁行：理杏仁不给公司自称的年份，取 standardDate 的年份，它是理杏仁的标准财年，1-1 至 6-30 结账的年报记上一年，季报、中报同样平移)", "营业收入", "营业成本", "毛利润", "研发费用", "销售管理费用", "运营费用", "总成本费用", "利息收入", "利息支出", "折旧摊销", "EBITDA", "EBIT", "营业利润", "其他非营业净收益", "税前利润", "所得税", "持续经营净利润", "净利润", "EPS", "稀释EPS", "调整后EPS(FMP earnings 的 epsActual：公司口径，上市地货币 HKD)", "加权股数", "稀释加权股数", "管理费用(G&A)", "销售费用(S&M)", "其他营业费用", "净利息收入", "非营业收益(不含利息)", "终止经营净利润", "净利润其他调整", "净利润扣减项", "最终净利润(bottom line)", "理杏仁 ps.oi：营业收入", "理杏仁 ps.ii：利息收入", "理杏仁 ps.faci：手续费及佣金收入", "理杏仁 ps.or：其他收入", "理杏仁 ps.ie：利息支出", "理杏仁 ps.face：手续费及佣金支出", "理杏仁 ps.fe：财务费用", "理杏仁 ps.nfceg：外币兑换净收益", "理杏仁 ps.sbcc：股份酬金成本", "理杏仁 ps.iifaajv：对联营企业及合营企业的投资收益", "理杏仁 ps.iifa：对联营公司的投资收益", "理杏仁 ps.iifjv：对合营企业的投资收益", "理杏仁 ps.ivi：投资收益", "理杏仁 ps.ciofv：公允价值变动收益", "理杏仁 ps.fvcoip：投资物业公允值变动", "理杏仁 ps.ailor：资产减值损失", "理杏仁 ps.cilor：信用减值损失", "理杏仁 ps.ooi：其他业务收入", "理杏仁 ps.ooe：其他业务成本", "理杏仁 ps.npatshaoehopc：归属于母公司股东及其他权益持有者的净利润", "理杏仁 ps.npatmsh：少数股东损益", "理杏仁 ps.adddicwrornci：可赎回少数股东权益利息及回购视同股利分配", "理杏仁 ps.nonifrs_op：非国际公认会计准则净利润", "理杏仁 ps.nonifrs_opatoehopc：非国际公认会计准则归属于母公司股东净利润", "理杏仁 ps.tci：综合收益总额", "理杏仁 ps.tciatshaoehopc：归属于母公司股东及其他权益持有者的综合收益总额", "理杏仁 ps.tciatoshopc：归属于母公司普通股股东的综合收益总额", "理杏仁 ps.tciatmsh：归属于少数股东的综合收益总额", "理杏仁 ps.tciatrnci：可赎回少数股东权益的综合收益", "理杏仁 ps.natooci：其他综合收益的税后净额", "理杏仁 ps.da：分红金额", "理杏仁 ps.da_om：H股分红金额", "理杏仁 ps.ra：回购金额", "理杏仁 ps.nfaci：手续费及佣金净收入", "理杏仁 ps.ep：已赚保费", "理杏仁 ps.tas：税金及附加", "理杏仁 ps.oail：其他资产减值损失", "理杏仁 ps.nfifb：经纪业务净收入", "理杏仁 ps.nfifib：投资银行业务净收入", "理杏仁 ps.nfifam：资产管理业务净收入", "理杏仁 ps.oic：其他收益", "理杏仁 ps.ei：汇兑收益", "理杏仁 ps.adi：资产处置收益", "理杏仁 ps.ir：保险服务收入", "理杏仁 ps.iifb：银行业务利息收入", "理杏仁 ps.nbii：非银行业务利息收入", "理杏仁 ps.nifaci：非保险业务手续费及佣金收入", "理杏仁 ps.s：退保金", "理杏仁 ps.ce：保险合同赔付支出", "理杏仁 ps.crcfri：摊回保险合同赔付支出", "理杏仁 ps.iiicr：提取保险责任准备金净额", "理杏仁 ps.irrcfri：摊回保险责任准备金", "理杏仁 ps.phdrfpip：保单红利支出", "理杏仁 ps.rie：分保费用", "理杏仁 ps.faceoio：保险业务手续费及佣金支出", "理杏仁 ps.ise：保险服务费用", "理杏仁 ps.aoripp：分出保费的分摊", "理杏仁 ps.arfri：摊回保险服务费用", "理杏仁 ps.iifefici：承保财务损益", "理杏仁 ps.nrifefrich：分出再保险财务损益", "理杏仁 ps.iefb：银行业务利息支出", "理杏仁 ps.nbie：非银行业务利息支出", "理杏仁 ps.niface：非保险业务手续费及佣金支出", "理杏仁 ps.ercfri：摊回分保费用", "理杏仁 ps.poe：物业经营开支", "理杏仁 ps.mpf：管理人费用", "理杏仁 ps.npi：物业收入净额", "理杏仁 ps.twuh：与基金单位持有人交易", "理杏仁 ps.tda：可供分派总金额(调整后)", "理杏仁 ps.dtuh：分配给基金持有人", "审计意见(理杏仁 auditOpinionType)"],
+        {'columns':    ["ts_code", "end_date", "period", "cumulative", "currency", "source", "filing_date", "fiscal_year", "revenue", "oper_cost", "gross_profit", "rd_exp", "sga_expense", "operating_expense", "cost_and_expense", "interest_income", "interest_expense", "da", "ebitda", "ebit", "operating_income", "other_income", "total_profit", "income_tax", "continued_net_profit", "n_income_attr_p", "basic_eps", "diluted_eps", "shares_out", "shares_out_dil", "admin_exp", "sell_exp", "other_expenses", "net_interest_income", "non_oper_income_ex_int", "discontinued_net_profit", "other_adj_net_income", "net_income_deductions", "bottom_line_net_income", "ps_oi", "ps_ii", "ps_faci", "ps_or", "ps_ie", "ps_face", "ps_fe", "ps_nfceg", "ps_sbcc", "ps_iifaajv", "ps_iifa", "ps_iifjv", "ps_ivi", "ps_ciofv", "ps_fvcoip", "ps_ailor", "ps_cilor", "ps_ooi", "ps_ooe", "ps_npatshaoehopc", "ps_npatmsh", "ps_adddicwrornci", "ps_nonifrs_op", "ps_nonifrs_opatoehopc", "ps_tci", "ps_tciatshaoehopc", "ps_tciatoshopc", "ps_tciatmsh", "ps_tciatrnci", "ps_natooci", "ps_da", "ps_da_om", "ps_ra", "ps_nfaci", "ps_ep", "ps_tas", "ps_oail", "ps_nfifb", "ps_nfifib", "ps_nfifam", "ps_oic", "ps_ei", "ps_adi", "ps_ir", "ps_iifb", "ps_nbii", "ps_nifaci", "ps_s", "ps_ce", "ps_crcfri", "ps_iiicr", "ps_irrcfri", "ps_phdrfpip", "ps_rie", "ps_faceoio", "ps_ise", "ps_aoripp", "ps_arfri", "ps_iifefici", "ps_nrifefrich", "ps_iefb", "ps_nbie", "ps_niface", "ps_ercfri", "ps_poe", "ps_mpf", "ps_npi", "ps_twuh", "ps_tda", "ps_dtuh", "audit_opinion"],
+         'dtypes':     ["varchar(20)", "date", "varchar(2)", "tinyint", "varchar(4)", "varchar(10)", "date", "varchar(4)", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "double", "varchar(60)"],
+         'remarks':    ["股票代码", "报告期(实际截止日)", "期别(理杏仁按 reportType：Q1–Q4，半年 H1 / H2；FMP：Q1–Q4 / Y)", "累计(1 年初累计 / 0 只含本期)", "币种(报告币种)", "来源(lixingren / fmp，各占一行)", "提交日期", "财年(FMP 行：公司自报，FMP 的 fiscalYear 原样；理杏仁行：理杏仁不给公司自称的年份，取 standardDate 的年份，它是理杏仁的标准财年，1-1 至 6-30 结账的年报记上一年，季报、中报同样平移)", "营业收入", "营业成本", "毛利润", "研发费用", "销售管理费用", "运营费用", "总成本费用", "利息收入", "利息支出", "折旧摊销", "EBITDA", "EBIT", "营业利润", "其他非营业净收益", "税前利润", "所得税", "持续经营净利润", "净利润", "EPS", "稀释EPS", "加权股数", "稀释加权股数", "管理费用(G&A)", "销售费用(S&M)", "其他营业费用", "净利息收入", "非营业收益(不含利息)", "终止经营净利润", "净利润其他调整", "净利润扣减项", "最终净利润(bottom line)", "理杏仁 ps.oi：营业收入", "理杏仁 ps.ii：利息收入", "理杏仁 ps.faci：手续费及佣金收入", "理杏仁 ps.or：其他收入", "理杏仁 ps.ie：利息支出", "理杏仁 ps.face：手续费及佣金支出", "理杏仁 ps.fe：财务费用", "理杏仁 ps.nfceg：外币兑换净收益", "理杏仁 ps.sbcc：股份酬金成本", "理杏仁 ps.iifaajv：对联营企业及合营企业的投资收益", "理杏仁 ps.iifa：对联营公司的投资收益", "理杏仁 ps.iifjv：对合营企业的投资收益", "理杏仁 ps.ivi：投资收益", "理杏仁 ps.ciofv：公允价值变动收益", "理杏仁 ps.fvcoip：投资物业公允值变动", "理杏仁 ps.ailor：资产减值损失", "理杏仁 ps.cilor：信用减值损失", "理杏仁 ps.ooi：其他业务收入", "理杏仁 ps.ooe：其他业务成本", "理杏仁 ps.npatshaoehopc：归属于母公司股东及其他权益持有者的净利润", "理杏仁 ps.npatmsh：少数股东损益", "理杏仁 ps.adddicwrornci：可赎回少数股东权益利息及回购视同股利分配", "理杏仁 ps.nonifrs_op：非国际公认会计准则净利润", "理杏仁 ps.nonifrs_opatoehopc：非国际公认会计准则归属于母公司股东净利润", "理杏仁 ps.tci：综合收益总额", "理杏仁 ps.tciatshaoehopc：归属于母公司股东及其他权益持有者的综合收益总额", "理杏仁 ps.tciatoshopc：归属于母公司普通股股东的综合收益总额", "理杏仁 ps.tciatmsh：归属于少数股东的综合收益总额", "理杏仁 ps.tciatrnci：可赎回少数股东权益的综合收益", "理杏仁 ps.natooci：其他综合收益的税后净额", "理杏仁 ps.da：分红金额", "理杏仁 ps.da_om：H股分红金额", "理杏仁 ps.ra：回购金额", "理杏仁 ps.nfaci：手续费及佣金净收入", "理杏仁 ps.ep：已赚保费", "理杏仁 ps.tas：税金及附加", "理杏仁 ps.oail：其他资产减值损失", "理杏仁 ps.nfifb：经纪业务净收入", "理杏仁 ps.nfifib：投资银行业务净收入", "理杏仁 ps.nfifam：资产管理业务净收入", "理杏仁 ps.oic：其他收益", "理杏仁 ps.ei：汇兑收益", "理杏仁 ps.adi：资产处置收益", "理杏仁 ps.ir：保险服务收入", "理杏仁 ps.iifb：银行业务利息收入", "理杏仁 ps.nbii：非银行业务利息收入", "理杏仁 ps.nifaci：非保险业务手续费及佣金收入", "理杏仁 ps.s：退保金", "理杏仁 ps.ce：保险合同赔付支出", "理杏仁 ps.crcfri：摊回保险合同赔付支出", "理杏仁 ps.iiicr：提取保险责任准备金净额", "理杏仁 ps.irrcfri：摊回保险责任准备金", "理杏仁 ps.phdrfpip：保单红利支出", "理杏仁 ps.rie：分保费用", "理杏仁 ps.faceoio：保险业务手续费及佣金支出", "理杏仁 ps.ise：保险服务费用", "理杏仁 ps.aoripp：分出保费的分摊", "理杏仁 ps.arfri：摊回保险服务费用", "理杏仁 ps.iifefici：承保财务损益", "理杏仁 ps.nrifefrich：分出再保险财务损益", "理杏仁 ps.iefb：银行业务利息支出", "理杏仁 ps.nbie：非银行业务利息支出", "理杏仁 ps.niface：非保险业务手续费及佣金支出", "理杏仁 ps.ercfri：摊回分保费用", "理杏仁 ps.poe：物业经营开支", "理杏仁 ps.mpf：管理人费用", "理杏仁 ps.npi：物业收入净额", "理杏仁 ps.twuh：与基金单位持有人交易", "理杏仁 ps.tda：可供分派总金额(调整后)", "理杏仁 ps.dtuh：分配给基金持有人", "审计意见(理杏仁 auditOpinionType)"],
          'prime_keys': [0, 1, 2, 3, 4, 5]
          },
 
@@ -1283,12 +1288,12 @@ TABLE_SCHEMA = {
                         '期初现金'],
          'prime_keys': [0, 1, 2, 3, 4, 5]},
 
-    'hk_us_indicators':  # 行情列在日线表里、复权因子在 us_stock_adj_factor，不重复存；total_share = total_mv / 本地日线收盘价。Sharadar(daily)填 total_mv 及之后的估值列，FMP 只填 total_mv；流通、换手等 tushare
-        {'columns':    ['ts_code', 'trade_date', 'turnover_ratio', 'free_share', 'total_share', 'free_mv', 'total_mv',
+    'hk_us_indicators':  # 行情列在日线表里、复权因子在 us_stock_adj_factor、每日股本在 us_equity_change(不晚于当天的最新一行)，不重复存。Sharadar(daily)填 total_mv 及之后的估值列，FMP 只填 total_mv；流通、换手等 tushare
+        {'columns':    ['ts_code', 'trade_date', 'turnover_ratio', 'free_share', 'free_mv', 'total_mv',
                         'ev', 'pe_ttm', 'pb', 'ps_ttm', 'ev_ebit', 'ev_ebitda'],
-         'dtypes':     ['varchar(20)', 'date', 'float', 'double', 'double', 'double', 'double',
+         'dtypes':     ['varchar(20)', 'date', 'float', 'double', 'double', 'double',
                         'double', 'float', 'float', 'float', 'float', 'float'],
-         'remarks':    ['股票代码', '交易日期', '换手率', '流通股本', '总股本', '流通市值', '总市值',
+         'remarks':    ['股票代码', '交易日期', '换手率', '流通股本', '流通市值', '总市值',
                         '企业价值(总市值 + 债务 − 现金)', '市盈率(TTM)', '市净率', '市销率(TTM)', 'EV/EBIT', 'EV/EBITDA'],
          'prime_keys': [0, 1]},
 

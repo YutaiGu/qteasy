@@ -2251,7 +2251,7 @@ FMP_API_MAP = {
         ['us_stock_daily', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', ''],
 
     'us_stock_indicator':  # [已审 20261006] historical-market-capitalization：from/to 两端包含
-        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily'],
+        ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', ''],
 
     'hk_stock_indicator':  # [已审 20261006] 与 us_stock_indicator 同一个接口
         ['hk_stock_indicator', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '', 'hk_stock_daily'],
@@ -2325,11 +2325,12 @@ FMP_API_MAP = {
     'us_income':
         # latest-financial-statements  ['none', 'none', '', '', 'C', '']：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司
         # earnings-calendar            ['none', 'none', '', '', 'Y', '89']：与 us_earnings 同一个接口
-        [['us_income_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic'],
-         # 函数内串两个接口，等价于两行：
-         # income-statement  ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
-         # earnings          ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit，page 不起作用；≤1000条；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear
-         ['us_income', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
+        [['us_income_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic,us_split'],
+         # 函数内串三个接口，等价于三行：
+         # income-statement              ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
+         # income-statement-as-reported  ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，page 不起作用(实测)；≤1000条；2009 年起(XBRL)
+         # earnings                      ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit，page 不起作用；≤1000条；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear
+         ['us_income', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_split']],
 
     'us_earnings':  # [已审 20261203] earnings-calendar：from 当天只返回一部分、to 的下一天混进一部分(实测，相邻区间首尾相接)，函数前推一天、只留区间内的；≤4000条、≤90天(文档)；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear；返回全球股票
         ['us_earnings', 'none', 'none', '', '', 'Y', '', 'us_stock_basic'],
@@ -2391,9 +2392,7 @@ FMP_API_MAP = {
          # cash-flow-statement：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
          ['us_cashflow', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 
-    'hk_income':  # 只有 da/ebitda/ebit(理杏仁没有折旧摊销)和 eps_adjusted，source 是 fmp，与理杏仁的行各占一行；函数内串两个接口，等价于两行：
-        # income-statement  ['ts_code', 'table_index', 'hk_stock_basic', '', 'C', '']：与 us_income 逐股行同一个接口
-        # earnings          ['ts_code', 'table_index', 'hk_stock_basic', '', 'C', '']：与 us_income 逐股行同一个接口
+    'hk_income':  # 与 us_income 逐股行的 income-statement 同一个接口
         ['hk_income_da', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', ''],
 
     'hk_balance':  # [已审 20261006] 与 us_balance 逐股行同一个接口；只有 total_debt/net_debt(理杏仁没有)，source 是 fmp，与理杏仁的行各占一行
@@ -2452,8 +2451,8 @@ SHARADAR_API_MAP = {
         [['us_stock_daily', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_split,us_trade_calendar'],
          ['us_stock_daily', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_split,us_trade_calendar']],
     'us_stock_indicator':  # [已审 20261020] daily：from/to 两端包含(实测)；单次上限 10000 行(文档)，逐股 5 年约 1255 行
-        [['us_stock_indicator', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_stock_daily,us_trade_calendar'],
-         ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_daily,us_trade_calendar']],
+        [['us_stock_indicator', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_trade_calendar'],
+         ['us_stock_indicator', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_trade_calendar']],
     'us_split':  # [已审 20261025] actions：from/to 两端包含(实测)；默认 10000 行、按日期倒序；逐只按代码查(全量)
         [['us_split', 'none', 'none', '', '', 'Y', '30', 'us_stock_basic'],
          ['us_split', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '']],

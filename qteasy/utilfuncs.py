@@ -2850,3 +2850,61 @@ def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
     last_year = nearest('backward', False, -12, -1)
     found = pd.Series(this_year.fillna(last_year).values, index=left['_row'].values)
     return pd.Series(found.reindex(np.arange(len(rows))).values, index=rows.index, dtype='datetime64[ns]')
+
+def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarray:
+    """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 本地表里 D 之后的全部事件；D 为空给 NaN。
+    每股数据、股数在原始值和最新值之间换算的唯一底层工具，只用本地 A(拆合股)、E(配股)表。
+    events：'A' 只算拆合股(源只按拆股调整，如 Sharadar)；'AE' 再算配股(按会计准则重算的每股数据，如财报 EPS)。
+
+    F(D, T] = 除权日在 (D, T] 内的 events 比率之积；除权日 = D 的算已含在原始值里
+      A 比率 = numerator / denominator
+      E 比率 = P(1+r) / (P + r·S)：P 除权日前最后一个原始收盘价，r 每股配几股，S 配股价；S ≥ P 没有白送部分，取 1
+    原始 = 当天的值(财报为披露日 D 公布的值)
+    最新(T) = 原始 ÷ F(D, T]；股数 × F
+    源给的是最新值时入库：原始 = 最新 × F(D, 拉数日]；股数 ÷ F
+    """
+    if events not in ('A', 'AE'):
+        raise ValueError(f"events 只能是 'A' 或 'AE'：{events}")
+    codes, dates = list(codes), pd.to_datetime(pd.Series(list(dates)))
+    rows = _split_events(sorted(set(codes)), market, events == 'AE')
+    if until is not None:
+        rows = rows[rows['ex_date'] <= pd.Timestamp(until)]
+    by_code = dict(list(rows.groupby('ts_code')))
+    out = []
+    for code, d in zip(codes, dates):
+        g = by_code.get(code)
+        out.append(np.nan if pd.isna(d) else 1.0 if g is None else g.loc[g['ex_date'] > d, 'ratio'].prod())
+    return np.array(out, dtype='float64')
+
+
+def _split_events(codes: list, market: str, allotment: bool) -> pd.DataFrame:
+    """这些代码的本地 A 事件(allotment 时加 E) → ts_code、ex_date、ratio；多于一个代码时读全表"""
+    from qteasy import QT_DATA_SOURCE
+    split, allot, daily = {   # 市场: (A 表, E 表, 原始价日线)
+        'cn': ('split', 'allotment', 'stock_daily'),
+        'us': ('us_split', 'us_allotment', 'us_stock_daily'),
+        'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
+    }[market]
+    shares = codes[0] if len(codes) == 1 else None
+    parts = []
+    a = QT_DATA_SOURCE.read_security_data(split, shares=shares, primary_key_in_index=False, relabel=True)
+    if not a.empty:
+        parts.append(pd.DataFrame({'ts_code': a['ts_code'], 'ex_date': pd.to_datetime(a['ex_date']),
+                                   'ratio': a['numerator'].astype(float) / a['denominator'].astype(float)}))
+    e = QT_DATA_SOURCE.read_security_data(allot, shares=shares, primary_key_in_index=False, relabel=True) \
+        if allotment else pd.DataFrame()
+    e = e[e['ts_code'].isin(codes)] if not e.empty else e
+    for code, g in e.groupby('ts_code') if not e.empty else []:
+        g = g.assign(ex_date=pd.to_datetime(g['ex_date'])).sort_values('ex_date')
+        # 停牌可能很长，P 取除权日前最后一个收盘价，不设回看窗口
+        bars = QT_DATA_SOURCE.read_security_data(daily, shares=code, start='19000101',
+                                                 end=g['ex_date'].max().strftime('%Y%m%d'), primary_key_in_index=False)
+        bars = bars.assign(trade_date=pd.to_datetime(bars['trade_date'])).sort_values('trade_date')
+        p = pd.merge_asof(g[['ex_date']], bars[['trade_date', 'close']], left_on='ex_date', right_on='trade_date',
+                          allow_exact_matches=False)['close'].astype(float).to_numpy()
+        r, s = g['ratio'].astype(float).to_numpy(), g['price'].astype(float).to_numpy()
+        parts.append(pd.DataFrame({'ts_code': code, 'ex_date': g['ex_date'].to_numpy(),
+                                   'ratio': np.maximum(p * (1 + r) / (p + r * s), 1)}))
+    if not parts:
+        return pd.DataFrame({'ts_code': pd.Series(dtype='object'), 'ex_date': pd.to_datetime([]), 'ratio': []})
+    return pd.concat(parts, ignore_index=True)
