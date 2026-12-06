@@ -1262,8 +1262,10 @@ def hk_split_calendar(start: str = None, end: str = None) -> pd.DataFrame:
 
 
 def _fmp_number(value) -> float:
-    """FMP 的数值字段转 float：None、空串、'null'/'none'/'nan'(不分大小写，FMP 偶尔把空值写成字符串)都是空值 NaN。"""
-    if value is None or (isinstance(value, str) and value.strip().lower() in ('', 'null', 'none', 'nan')):
+    """FMP 的数值字段转 float：None、空串、'null'/'none'/'nan'/'n/a'/'na'/'-'/'--'(不分大小写，可带正负号，
+    FMP 偶尔把空值写成字符串，如 '-null')都是空值 NaN。"""
+    if value is None or (isinstance(value, str) and
+                         value.strip().lstrip('+-').strip().lower() in ('', 'null', 'none', 'nan', 'n/a', 'na')):
         return np.nan
     return float(value)
 
