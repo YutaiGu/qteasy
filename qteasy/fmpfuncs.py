@@ -1261,6 +1261,13 @@ def hk_split_calendar(start: str = None, end: str = None) -> pd.DataFrame:
     return _fmp_calendar('splits-calendar', 'hk_stock_basic', _us_split_frame, start, end)
 
 
+def _fmp_number(value) -> float:
+    """FMP 的数值字段转 float：None、空串、'null'/'none'/'nan'(不分大小写，FMP 偶尔把空值写成字符串)都是空值 NaN。"""
+    if value is None or (isinstance(value, str) and value.strip().lower() in ('', 'null', 'none', 'nan')):
+        return np.nan
+    return float(value)
+
+
 def _fmp_eps(currency: str, basic_table: str = None, ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """FMP 的调整后 EPS(epsActual)，整理成财报表的行，只有 eps_adjusted 一列有值，写入用 patch；另带发布日 _release(不入库)。
 
@@ -1299,7 +1306,7 @@ def _fmp_eps(currency: str, basic_table: str = None, ts_code: str = None, start:
         if not stock_codes:
             raise RuntimeError(f'earnings-calendar is filtered by {basic_table}, which is empty')
         data = [r for r in data if r.get('symbol') in stock_codes]
-    data = [r for r in data if r.get('epsActual') is not None]
+    data = [r for r in data if not np.isnan(_fmp_number(r.get('epsActual')))]
     if not data:
         return pd.DataFrame()
     raw = pd.DataFrame(data)
@@ -1325,7 +1332,7 @@ def _fmp_eps(currency: str, basic_table: str = None, ts_code: str = None, start:
         'currency':     currency,
         'source':       'fmp',
         'fiscal_year':  raw['fiscalYear'].map(lambda y: None if pd.isna(y) else str(int(y))),
-        'eps_adjusted': raw['epsActual'].astype('float64'),
+        'eps_adjusted': raw['epsActual'].map(_fmp_number),
         '_release':     to_timezone_datetime(raw['date'], 'America/New_York'),
     }).reset_index(drop=True)
 
@@ -1476,7 +1483,8 @@ def _as_reported_shares(ts_code: str, rows: pd.DataFrame) -> pd.DataFrame:
                 continue
             values = item.get('data') or {}
             found[(to_timezone_datetime(item.get('date'), 'America/New_York'), label)] = \
-                {col: next((values[t] for t in names if values.get(t) is not None), np.nan) for col, names in tags.items()}
+                {col: next((v for v in map(_fmp_number, (values.get(t) for t in names)) if not np.isnan(v)), np.nan)
+                 for col, names in tags.items()}
     ar = pd.DataFrame([found.get((e, p), {}) for e, p in zip(rows['end_date'], rows['period'])],
                       index=rows.index).reindex(columns=list(tags)).astype('float64')
     rows = rows.copy()
