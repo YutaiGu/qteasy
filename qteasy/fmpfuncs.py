@@ -700,8 +700,16 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in {income_table}, currency unknown, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
     reported = pd.to_datetime(income['end_date']).max()
-    fmp_rows = income[income['source'] == 'fmp']   # 预测是 FMP 的币种；没有 FMP 财报的只能用本市场财报的
-    currency = (income if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
+    # 预测是财报的申报币种。同一期还有财报日历的 EPS 行(_fmp_eps，只有 eps_adjusted，交易币种：ADR 是美元，港股是港元，
+    # 常是空的)，取到它就把人民币、日元等的预测标成美元、港元，所以只看财报行：除 EPS 行那两列外还有数的行
+    values = income.drop(columns=['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source',
+                                  'filing_date', 'fiscal_year', 'eps_adjusted', 'split_factor'], errors='ignore')
+    filled = income[values.notna().any(axis=1)]
+    if filled.empty:
+        warnings.warn(f'FMP analyst-estimates {ts_code}: {income_table} has no values, currency unknown, skipped')
+        return pd.DataFrame(columns=db.COLUMNS)
+    fmp_rows = filled[filled['source'] == 'fmp']   # 预测是 FMP 的币种；没有 FMP 财报的只能用本市场财报的
+    currency = (filled if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
     fmp_map = {
         'epsAvg': 'eps', 'epsHigh': 'eps_high', 'epsLow': 'eps_low',
         'revenueAvg': 'revenue', 'revenueHigh': 'revenue_high', 'revenueLow': 'revenue_low',
