@@ -52,3 +52,20 @@ fetch('us_dividend', 'AAPL', start='20150101', end='20151231')        # 分红�
 fetch('us_estimates', 'AAPL', start='20240630', end='20240630')       # 预期：那一天的快照
 fetch('cn_cpi', None, period='202501')                                # 月度表(表名示意)
 ```
+
+## 分页：fetch_page(另加，fetch 不变)
+
+给数据量大的读取用(数据 API 的分页接口)：一次只从库里读一页，内存只占一页。
+
+```python
+fetch_page(table, symbols=None, start=None, end=None, after=None, limit=50_000)
+# 主键 > after(上一页最后一行的主键值，按主键列的顺序；None 为第一页)的前 limit 行，按主键排序；返回同 read_table_data
+# symbols 筛主键里第一个文字列，start/end 筛主键里第一个日期列(两端包含；分钟表 end 只给日期取到当天 23:59:59)
+# 值一律走 SQL 参数，不拼进 SQL；游标条件展开成 OR，MySQL 才走主键范围扫描
+fetch_bounds(table, symbols=None, start=None, end=None)   # 同样条件下的 (总行数, 最后一行主键)：分页前定上界、翻完核对行数
+```
+
+```python
+page = fetch_page('crypto_1min', 'BTCUSD', start='20260101')                      # 第一页
+page = fetch_page('crypto_1min', 'BTCUSD', start='20260101', after=page.index[-1]) # 下一页；返回 < limit 行说明到底
+```
