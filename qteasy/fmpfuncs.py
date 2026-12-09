@@ -1606,11 +1606,15 @@ def us_balance(ts_code: str = None,
 _HK_KEEP = ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source', 'filing_date', 'fiscal_year']
 
 
+def _hk_fmp_rows(res, columns):
+    """港股 FMP 行只留 columns；filing_date 置空：FMP 给港股填的是报告期末日或空，不是披露日(安踏 2026 H1 填 06-30，实际 09-07)"""
+    return res if res.empty else res[_HK_KEEP + columns].assign(filing_date=pd.NaT)
+
+
 def hk_balance_debt(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """港股 hk_balance 里 FMP 的行(source fmp)：只有 total_debt、net_debt(理杏仁没有总债务：腾讯的长期票据不在它任何字段里)。
     照 FMP 自己的期别、币种落库，与理杏仁的行各占一行，读取时再拼。"""
-    res = us_balance(ts_code, start, end)
-    return res if res.empty else res[_HK_KEEP + ['total_debt', 'net_debt']]
+    return _hk_fmp_rows(us_balance(ts_code, start, end), ['total_debt', 'net_debt'])
 
 
 def hk_income_da(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
@@ -1619,8 +1623,7 @@ def hk_income_da(ts_code: str = None, start: str = None, end: str = None) -> pd.
     按之后拆股调过的和没调过的交错，币种也混(有的换成港币，有的是报告币种)，分不出来；non-GAAP 用理杏仁的非 IFRS 净利润。"""
     if ts_code is None:
         return pd.DataFrame()
-    res = _us_income_statements(ts_code)
-    return res if res.empty else res[_HK_KEEP + ['da', 'ebitda', 'ebit']]
+    return _hk_fmp_rows(_us_income_statements(ts_code), ['da', 'ebitda', 'ebit'])
 
 
 def us_cashflow(ts_code: str = None,
