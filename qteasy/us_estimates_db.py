@@ -199,9 +199,12 @@ class UsEstimateDatabase(EstimateDatabase):
         'dividend':             'double',   # %, 股息率均值, FMP 不提供, 永远 NULL(结构对齐)
         'num_analysts_eps':     'int',      # EPS 预测分析师数, 例: 15
         'num_analysts_revenue': 'int',      # 营收预测分析师数, 例: 12
+        'gps':                  'double',   # 每股, GAAP EPS 均值, 只有 IBES 历史行有, FMP 不提供
+        'split_factor':         'double',   # IBES 行 = ADJSPF, eps/gps 已乘回原始值, 接口原值 = eps/gps ÷ 本列; FMP 行为空
     }
     COLUMNS = list(SCHEMA)
     PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'cumulative']
+    COMPARE_KEYS = EstimateDatabase.COMPARE_KEYS + ['gps', 'split_factor']   # 因子变了原始值就变了，也要记一条
 
 
 class HkEstimateDatabase(UsEstimateDatabase):

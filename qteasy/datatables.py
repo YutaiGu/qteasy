@@ -1028,7 +1028,7 @@ TABLE_SCHEMA = {
                         'ebit', 'ebit_high', 'ebit_low',
                         'sga_expense', 'sga_expense_high', 'sga_expense_low',
                         'target_price', 'dividend',
-                        'num_analysts_eps', 'num_analysts_revenue'],
+                        'num_analysts_eps', 'num_analysts_revenue', 'gps', 'split_factor'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'tinyint', 'varchar(3)',
                         'double', 'double', 'double',
                         'double', 'double', 'double',
@@ -1037,7 +1037,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double',
                         'double', 'double', 'double',
                         'double', 'double',
-                        'int', 'int'],
+                        'int', 'int', 'double', 'double'],
          'remarks':    ['股票代码', '快照日期(NYSE时区)', '预测目标期截止日(FMP 的 date，原样)', '累计(FMP period=quarter 记 0，annual 记 1)', '币种(同财报申报币种)',
                         'EPS均值', 'EPS高', 'EPS低',
                         '营业收入均值', '营业收入高', '营业收入低',
@@ -1046,7 +1046,9 @@ TABLE_SCHEMA = {
                         'EBIT均值', 'EBIT高', 'EBIT低',
                         'SG&A均值', 'SG&A高', 'SG&A低',
                         '目标价', '股息率(%)',
-                        'EPS预测师数', '营收预测师数'],
+                        'EPS预测师数', '营收预测师数',
+                        'GAAP EPS均值(IBES GPS；FMP 不提供)',
+                        '拆股因子(IBES 行 = ADJSPF：eps/gps 已乘回当时的原始值，接口原值 = 本列 ÷ split_factor；FMP 行为空)'],
          'prime_keys': [0, 1, 2, 3]
          },
 
