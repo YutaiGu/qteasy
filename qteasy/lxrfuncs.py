@@ -215,9 +215,9 @@ def hk_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上：
 
 
 def _lxr_factor(ts_code: str, start: str, end: str) -> pd.DataFrame:
-    """理杏仁 hk/company/candlestick 后复权：[start, end] 两端包含，跨度 ≤10 年(文档)，start 截到上市日(_listed)；按日期升序。
+    """理杏仁 hk/company/candlestick 的复权比率：[start, end] 两端包含，跨度 ≤10 年(文档)，start 截到上市日(_listed)；按日期升序。
     接口每天一行，只有除权日的 backwardComplexFactor 有值(当天 ÷ 前一天的复权倍数，含拆股、分红、实物分派、供股)；
-    后复权基准传 start(比率与基准无关，只影响价格列，价格不取)。"""
+    这一列只在不复权 ex_rights 里有：后复权 bc_rights 原来也给，2026-12 起不给了，数值相同。"""
     fields = {'date': 'date', 'volume': 'num', 'backwardComplexFactor': 'num'}
     listed = _listed(ts_code, start, end)
     if listed is None:
@@ -226,8 +226,8 @@ def _lxr_factor(ts_code: str, start: str, end: str) -> pd.DataFrame:
     end = regulate_date_format(end, force_format='date') if end else None
     data = guard('lixingren-hk-candlestick', dict(ts_code=ts_code, start=start, end=end),
                  lambda ts_code, start, end:
-                 _lxr_post('hk/company/candlestick', stockCode=_to_lxr_code(ts_code), type='bc_rights',
-                           startDate=start, endDate=end, adjustBackwardDate=start),
+                 _lxr_post('hk/company/candlestick', stockCode=_to_lxr_code(ts_code), type='ex_rights',
+                           startDate=start, endDate=end),
                  fmt='%Y-%m-%d')
     return _frame(data, _HK_TZ, fields).sort_values('date').reset_index(drop=True)
 
