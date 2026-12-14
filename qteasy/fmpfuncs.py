@@ -812,7 +812,7 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
         'sgaExpenseAvg': 'sga_expense', 'sgaExpenseHigh': 'sga_expense_high', 'sgaExpenseLow': 'sga_expense_low',
         'numAnalystsEps': 'num_analysts_eps', 'numAnalystsRevenue': 'num_analysts_revenue',
     }
-    income = QT_DATA_SOURCE.read_table_data('income', shares=ts_code, primary_key_in_index=False)
+    income = QT_DATA_SOURCE.read_security_data('income', shares=ts_code, primary_key_in_index=False)
     if income.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in income, latest reported period unknown, skipped')
         return pd.DataFrame(columns=db.COLUMNS)
@@ -1374,9 +1374,9 @@ def _eps_original(rows: pd.DataFrame, local_table: str = None) -> pd.DataFrame:
         from qteasy import QT_DATA_SOURCE
         pk = ['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source']
         ask = rows[need & day.isna()]
-        local = QT_DATA_SOURCE.read_table_data(local_table, shares=sorted(set(ask['ts_code'])),
-                                               start=ask['end_date'].min().strftime('%Y%m%d'),
-                                               end=ask['end_date'].max().strftime('%Y%m%d'))
+        local = QT_DATA_SOURCE.read_security_data(local_table, shares=sorted(set(ask['ts_code'])),
+                                                  start=ask['end_date'].min().strftime('%Y%m%d'),
+                                                  end=ask['end_date'].max().strftime('%Y%m%d'), relabel=True)
         if not local.empty:
             local = local['filing_date'].dropna()
             day = day.fillna(pd.Series([local.get(tuple(k)) for k in rows[pk].itertuples(index=False)],

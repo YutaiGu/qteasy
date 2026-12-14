@@ -616,7 +616,8 @@ def us_equity_change_latest(start: str = None, end: str = None) -> pd.DataFrame:
                 else pd.DataFrame(columns=['ts_code', 'date']) for df in (new, fix)]
     redo = pd.to_datetime(fix['date']).groupby(fix['ts_code']).min()
     from qteasy import QT_DATA_SOURCE
-    local = QT_DATA_SOURCE.read_table_data('us_split', primary_key_in_index=False)
+    local = QT_DATA_SOURCE.read_security_data('us_split', shares=sorted(set(codes.values())), start=start, end=end,
+                                              primary_key_in_index=False, relabel=True)   # 按证券读：旧代码归到现在的代码
     if not local.empty:
         day = pd.to_datetime(local['ex_date'])
         hit = local.loc[(day >= pd.Timestamp(start)) & (day <= pd.Timestamp(end)), 'ts_code'].unique()

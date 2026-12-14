@@ -200,7 +200,7 @@ class UsEstimateDatabase(EstimateDatabase):
         'num_analysts_eps':     'int',      # EPS 预测分析师数, 例: 15
         'num_analysts_revenue': 'int',      # 营收预测分析师数, 例: 12
         'gps':                  'double',   # 每股, GAAP EPS 均值, 只有 IBES 历史行有, FMP 不提供
-        'split_factor':         'double',   # IBES 行 = ADJSPF, eps/gps 已乘回原始值, 接口原值 = eps/gps ÷ 本列; FMP 行为空
+        'split_factor':         'double',   # IBES 行 = later_factor F(快照日, 2026-08-20], A、E; eps/gps 已乘回原始值, 接口原值 = eps/gps ÷ 本列; FMP 行为空
     }
     COLUMNS = list(SCHEMA)
     PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'cumulative']
@@ -280,11 +280,9 @@ class AEstimateDatabase(EstimateDatabase):
         """
         dates = []
         for table in ('forecast', 'express', 'income'):
-            try:   # income 同期多个版本全部读出，快报版的公告日也算披露
-                df = data_source.read_table_data(table, shares=ts_code, primary_key_in_index=False)
-            except Exception:
-                continue
-            if df.empty or 'ann_date' not in df.columns or 'end_date' not in df.columns:
+            # income 同期多个版本全部读出，快报版的公告日也算披露
+            df = data_source.read_security_data(table, shares=ts_code, primary_key_in_index=False)
+            if df.empty:
                 continue
             part = df[['end_date', 'ann_date']].dropna()
             part['end_date'] = pd.to_datetime(part['end_date'])
@@ -307,7 +305,7 @@ class AEstimateDatabase(EstimateDatabase):
         if data_source is None:
             from qteasy import QT_DATA_SOURCE
             data_source = QT_DATA_SOURCE
-        rc = data_source.read_table_data('report_rc', shares=ts_code, primary_key_in_index=False)
+        rc = data_source.read_security_data('report_rc', shares=ts_code, primary_key_in_index=False, relabel=True)
         if rc.empty:
             return pd.DataFrame(columns=self.COLUMNS)
         rc = self._prepare(rc, ts_code, data_source)
@@ -324,7 +322,7 @@ class AEstimateDatabase(EstimateDatabase):
             obs = obs[obs <= pd.Timestamp(end_date)]
         # 基线 = 库内已有(增量去重) + 本次累积(同股内逐观测日去重)
         baseline = {}
-        existing = data_source.read_table_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
+        existing = data_source.read_security_data(self.TABLE, shares=ts_code, primary_key_in_index=False)
         if not existing.empty:
             for _, r in existing.sort_values('trade_date').iterrows():
                 baseline[(r['fiscal_year'], r['target_period'], r['cumulative'])] = r
@@ -382,19 +380,15 @@ class AEstimateDatabase(EstimateDatabase):
 
     @classmethod
     def _share_history(cls, ts_code, data_source):
-        """该股历年总股本(万股)，取自本地 stock_indicator，按交易日升序；缺表则空。
+        """该股历年总股本(万股)，取自本地 stock_indicator，按交易日升序；没有数据则空。
 
         点时态:历史预测要用【当时】的股本换算，送转股前后口径才不会错位。早先逐条调
         tushare daily_basic，全量重建时会打爆接口，改读本地表后零外部调用。
         """
         if ts_code in cls._share_cache:
             return cls._share_cache[ts_code]
-        try:
-            ind = data_source.read_table_data('stock_indicator', shares=ts_code,
-                                              primary_key_in_index=False)
-        except Exception:
-            ind = pd.DataFrame()
-        if ind.empty or 'total_share' not in ind.columns:
+        ind = data_source.read_security_data('stock_indicator', shares=ts_code, primary_key_in_index=False)
+        if ind.empty:
             history = pd.DataFrame(columns=['trade_date', 'total_share', 'close'])
         else:
             history = ind[['trade_date', 'total_share', 'close']].copy()   # close：股息率与每股分红互换用
@@ -460,7 +454,7 @@ class AEstimateDatabase(EstimateDatabase):
         ann_date 最晚的是正式报告(早于它的是快报/初步数) → 其中 ann_date = f_ann_date 的是首次发布
         (f_ann_date 更晚的是公司日后的修订) → 同一天多条时优先 update_flag=1(tushare 补全过的)。
         """
-        inc = data_source.read_table_data('income', shares=ts_code, primary_key_in_index=False)
+        inc = data_source.read_security_data('income', shares=ts_code, primary_key_in_index=False)
         if inc.empty:
             return pd.DataFrame(columns=['_net_profit', '_revenue', 'reveal'])
         inc = inc.copy()
@@ -496,7 +490,7 @@ class AEstimateDatabase(EstimateDatabase):
         if data_source is None:
             from qteasy import QT_DATA_SOURCE
             data_source = QT_DATA_SOURCE
-        raw = data_source.read_table_data('report_rc', shares=ts_code, primary_key_in_index=False)
+        raw = data_source.read_security_data('report_rc', shares=ts_code, primary_key_in_index=False)   # 不 relabel：分数按原行写回
         if raw.empty:
             return 0
         rc = self._prepare(raw.copy(), ts_code, data_source)

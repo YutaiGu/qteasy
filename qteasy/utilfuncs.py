@@ -2878,14 +2878,14 @@ def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarr
 
 
 def _split_events(codes: list, market: str, allotment: bool) -> pd.DataFrame:
-    """这些代码的本地 A 事件(allotment 时加 E) → ts_code、ex_date、ratio；多于一个代码时读全表"""
+    """这些代码的本地 A 事件(allotment 时加 E) → ts_code、ex_date、ratio；按证券读(read_security_data)，旧代码、前主人由 basic 定"""
     from qteasy import QT_DATA_SOURCE
     split, allot, daily = {   # 市场: (A 表, E 表, 原始价日线)
         'cn': ('split', 'allotment', 'stock_daily'),
         'us': ('us_split', 'us_allotment', 'us_stock_daily'),
         'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
     }[market]
-    shares = codes[0] if len(codes) == 1 else None
+    shares = list(codes)
     parts = []
     a = QT_DATA_SOURCE.read_security_data(split, shares=shares, primary_key_in_index=False, relabel=True)
     if not a.empty:

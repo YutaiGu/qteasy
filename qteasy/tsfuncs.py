@@ -2734,14 +2734,18 @@ def equity_change(ts_code: str = None, start: str = None, end: str = None) -> pd
         return _equity_rows(ts_code, start, end)
     if not (start and end) or pd.Timestamp(end) - pd.Timestamp(start) > pd.Timedelta(days=max_days):
         raise RuntimeError(f'equity_change for the whole market is for daily updates, [{start}, {end}] exceeds {max_days} days')
-    ind = QT_DATA_SOURCE.read_table_data('stock_indicator', start=prev_market_trade_day(start).strftime('%Y-%m-%d'), end=end,
-                                         primary_key_in_index=False)
+    basic = QT_DATA_SOURCE.read_table_data('stock_basic', primary_key_in_index=False)
+    live = sorted(basic.loc[basic['end_date'].isna(), 'ts_code'])   # 按证券读：旧代码归到现在的代码
+    ind = QT_DATA_SOURCE.read_security_data('stock_indicator', shares=live,
+                                            start=prev_market_trade_day(start).strftime('%Y-%m-%d'), end=end,
+                                            primary_key_in_index=False, relabel=True)
     codes = set()
     if not ind.empty:
         ind = ind.assign(trade_date=pd.to_datetime(ind['trade_date'])).sort_values(['ts_code', 'trade_date'])
         moved = ind.groupby('ts_code')['total_share'].diff() != 0
         codes |= set(ind.loc[moved & (ind['trade_date'] >= pd.Timestamp(start)), 'ts_code'])
-    spl = QT_DATA_SOURCE.read_table_data('split', start=start, end=end, primary_key_in_index=False)
+    spl = QT_DATA_SOURCE.read_security_data('split', shares=live, start=start, end=end, primary_key_in_index=False,
+                                            relabel=True)
     if not spl.empty:
         codes |= set(spl['ts_code'])
     res = [_equity_rows(code, start, end) for code in sorted(codes)]

@@ -159,13 +159,24 @@ def _clip_df_to_column_dtypes(df: pd.DataFrame, columns: list, dtypes: list) -> 
     return out
 
 
+# 进程内缓存的表：常读的依赖表。本进程写后立即作废(write_table_data)，别的进程写的最多 CACHE_TTL 后读到
+CACHED_TABLES = {t for t in TABLE_MASTERS if table_is_basics(t)} | {'trade_calendar', 'hk_trade_calendar',
+                                                                     'us_trade_calendar', 'fx_daily'}
+CACHE_TTL = pd.Timedelta(hours=1)
+
+
 def _security_segments(rows: pd.DataFrame, symbol: str) -> dict:
     """多行基本信息表 rows 里 symbol 所属证券用过的每个代码 → (这只证券用它的时段, 别的证券用它的时段)，
-    时段为 [(起, 止)]，止为空到今天；按起始日排，最后的是现在用的。表里没有这个代码时只有它自己、不限时段。"""
+    时段为 [(起, 止)]，止为空到今天；按起始日排，最后的是现在用的。表里没有这个代码时为空。"""
     if symbol not in set(rows['ts_code']):
-        return {symbol: ([(pd.NaT, pd.NaT)], [])}
+        return {}
     last = rows[rows['ts_code'] == symbol].sort_values('start_date').iloc[-1]   # 最近用这个代码的证券(同一代码各段不重叠)
-    mine = (rows['cur_code'] == last['cur_code']) & (rows['list_date'] == last['list_date'])
+    return _segments_of(rows, last['cur_code'], last['list_date'])
+
+
+def _segments_of(rows: pd.DataFrame, cur_code: str, list_date) -> dict:
+    """一只证券(cur_code + list_date)的时段，格式同 _security_segments"""
+    mine = (rows['cur_code'] == cur_code) & (rows['list_date'] == list_date)
     spans = lambda r: list(zip(r['start_date'], r['end_date']))
     codes = rows[mine].sort_values('start_date')['ts_code'].unique()
     return {code: (spans(rows[mine & (rows['ts_code'] == code)]), spans(rows[~mine & (rows['ts_code'] == code)]))
@@ -1526,7 +1537,38 @@ class DataSource:
             raise err
         if table not in TABLE_MASTERS.keys():
             raise KeyError(f'Invalid table name: {table}.')
+        if table in CACHED_TABLES:
+            return self._cached(table, shares, start, end, primary_key_in_index)
+        return self._read_table_data(table, shares=shares, start=start, end=end,
+                                     primary_key_in_index=primary_key_in_index)
 
+    def _cached(self, table, shares, start, end, primary_key_in_index) -> pd.DataFrame:
+        """缓存表(CACHED_TABLES)：整表放在本进程内存里，筛选在内存里做，结果同 _read_table_data。
+        本进程写这张表后 _cache_update 作废；别的进程写的，最多 CACHE_TTL 后重读"""
+        cache = self.__dict__.setdefault('_table_cache', {})
+        now = pd.Timestamp.now()
+        if table not in cache or now - cache[table][0] > CACHE_TTL:
+            cache[table] = (now, self._read_table_data(table))
+        df = cache[table][1]
+        if df.empty:
+            return df.copy()
+        _, _, primary_key, pk_dtypes = get_built_in_table_schema(table)
+        code = next((k for k, t in zip(primary_key, pk_dtypes) if t.startswith('varchar')), None)
+        time = next((k for k, t in zip(primary_key, pk_dtypes) if t in ('date', 'datetime')), None)
+        if shares is not None and code is not None:
+            df = df[df.index.get_level_values(code).isin(str_to_list(shares) if isinstance(shares, str) else shares)]
+        if start is not None and end is not None and time is not None:
+            day = pd.to_datetime(df.index.get_level_values(time))
+            df = df[(day >= pd.to_datetime(regulate_date_format(start))) & (day <= pd.to_datetime(regulate_date_format(end)))]
+        df = df.copy()   # 给副本，调用方改了也不动缓存
+        return df if primary_key_in_index else set_primary_key_frame(df, primary_key=primary_key, pk_dtypes=pk_dtypes)
+
+    def _cache_update(self, table):
+        """这张表刚写过：本进程的缓存作废，下次读时重读"""
+        self.__dict__.get('_table_cache', {}).pop(table, None)
+
+    def _read_table_data(self, table, *, shares=None, start=None, end=None, primary_key_in_index=True) -> pd.DataFrame:
+        """read_table_data 不走缓存的读法"""
         if shares is not None:
             if isinstance(shares, str):
                 shares = str_to_list(shares)
@@ -1644,26 +1686,44 @@ class DataSource:
         """ 按证券读：参数同 read_table_data，shares 里每只证券用过的各个代码按基本信息表(多行结构，见
         DOWNLOAD_DESIGN #9)拼起来。别的证券用这个代码的时段不要；同一天几个代码都有(数据源把旧代码时期的也放在
         新代码下)，只取那天正在用的代码的行；已退市的到退市日为止。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
-        供按代码分组、不写回的调用方用。表是基本信息表、不按代码读、或对应的基本信息表不是多行结构时，同 read_table_data。
+        供按代码分组、不写回的调用方用。shares 为 None 时是基本信息表里的全部证券，逐只同样处理，relabel 标成现在的代码。
+        基本信息表里没有的代码没有维护，传不传都不返回。表是基本信息表、或对应的基本信息表不是多行结构时，同 read_table_data。
         """
         basic = self._security_basic(table)
-        if basic is None or shares is None:
+        if basic is None:
             return self.read_table_data(table, shares=shares, start=start, end=end,
                                         primary_key_in_index=primary_key_in_index)
         _, _, primary_key, pk_dtypes = get_built_in_table_schema(table)
         time = next(k for k, t in zip(primary_key, pk_dtypes) if t in ('date', 'datetime'))
         rows = self.read_table_data(basic, primary_key_in_index=False)
         rows = rows.assign(**{c: pd.to_datetime(rows[c]) for c in ('start_date', 'end_date', 'list_date')})
+        if shares is None:
+            whole = self.read_table_data(table, start=start, end=end, primary_key_in_index=False)
+            owners = rows.sort_values('start_date', ascending=False).drop_duplicates(['cur_code', 'list_date'])
+            securities = [(cur, _segments_of(rows, cur, listed)) for cur, listed in zip(owners['cur_code'], owners['list_date'])]
+        else:
+            securities = [(share, _security_segments(rows, share))
+                          for share in (str_to_list(shares) if isinstance(shares, str) else shares)]
+            securities = [(share, s) for share, s in securities if s]
+            if not securities:
+                return pd.DataFrame()
+            whole = self.read_table_data(table, shares=sorted({c for _, s in securities for c in s}), start=start, end=end,
+                                         primary_key_in_index=False)   # 一次读出，下面逐只证券按 basic 取
+        if whole.empty:
+            return pd.DataFrame()
+        at_code = whole.groupby('ts_code').indices   # 代码 → 行号
         parts = []
-        for share in (str_to_list(shares) if isinstance(shares, str) else shares):
-            segments = _security_segments(rows, share)
-            df = self.read_table_data(table, shares=list(segments), start=start, end=end, primary_key_in_index=False)
+        for share, segments in securities:
+            df = whole.iloc[np.sort(np.concatenate([at_code.get(c, np.empty(0, int)) for c in segments]))]
             if df.empty:
                 continue
             day = pd.to_datetime(df[time]).dt.normalize()
             ends = [b for _, b in list(segments.values())[-1][0]]   # 最后用的代码各段都截止了 = 已退市，退市日之后的不要
             if all(pd.notna(b) for b in ends):
                 df, day = df[day <= max(ends)], day[day <= max(ends)]
+            if len(segments) == 1 and not list(segments.values())[0][1]:   # 没换过代码、代码也没别人用过
+                parts.append(df.assign(ts_code=share) if relabel else df)
+                continue
             own = pd.Series(False, index=df.index)
             others = pd.Series(False, index=df.index)
             for code, (mine, theirs) in segments.items():
@@ -1678,7 +1738,10 @@ class DataSource:
             parts.append(df.assign(ts_code=share) if relabel else df)
         if not parts:
             return pd.DataFrame()
-        df = pd.concat(parts, ignore_index=True).sort_values([time, 'ts_code'], kind='stable', ignore_index=True)
+        df = pd.concat(parts, ignore_index=True)
+        if shares is None:   # 代码换过主人时，两任之外的日子两只都取得到：归现在的主人(排在前)
+            df = df.drop_duplicates(primary_key, ignore_index=True)
+        df = df.sort_values([time, 'ts_code'], kind='stable', ignore_index=True)
         if primary_key_in_index:
             set_primary_key_index(df, primary_key, pk_dtypes)
         return df
@@ -1740,7 +1803,7 @@ class DataSource:
             raise err
 
         # 读取table数据
-        df = self.read_table_data(table=table, shares=shares, start=start, end=end)
+        df = self.read_security_data(table, shares=shares, start=start, end=end)
         # 将数据写入文件
         try:
             df.to_csv(file_path_name, encoding='utf-8')
@@ -1804,6 +1867,7 @@ class DataSource:
                 err = KeyError(f'Invalid process mode on duplication: {on_duplicate}')
                 raise err
         self._table_list.add(table)
+        self._cache_update(table)   # 写完了：缓存作废
         return rows_affected
 
     @staticmethod
@@ -2034,6 +2098,7 @@ class DataSource:
         elif self.source_type == 'file':
             self._drop_file(file_name=table)
         self._table_list.difference_update([table])
+        self._cache_update(table)
         return None
 
     def get_table_data_coverage(self, table, column, min_max_only=False):

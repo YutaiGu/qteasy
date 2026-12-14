@@ -1048,7 +1048,7 @@ TABLE_SCHEMA = {
                         '目标价', '股息率(%)',
                         'EPS预测师数', '营收预测师数',
                         'GAAP EPS均值(IBES GPS；FMP 不提供)',
-                        '拆股因子(IBES 行 = ADJSPF：eps/gps 已乘回当时的原始值，接口原值 = 本列 ÷ split_factor；FMP 行为空)'],
+                        '拆股因子(IBES 行 = later_factor 的 F(快照日, 2026-08-20]，A、E：eps/gps 已乘回当时的原始值，接口原值 = 每股值 ÷ 本列；FMP 行为空)'],
          'prime_keys': [0, 1, 2, 3]
          },
 
