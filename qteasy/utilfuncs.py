@@ -2854,6 +2854,7 @@ def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
 def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarray:
     """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 本地表里 D 之后的全部事件；D 为空给 NaN。
     每股数据、股数在原始值和最新值之间换算的唯一底层工具，只用本地 A(拆合股)、E(配股)表。
+    market：'cn'、'us'、'hk'、'us_fund'(美股基金，只有 A 表)。
     events：'A' 只算拆合股(源只按拆股调整，如 Sharadar)；'AE' 再算配股(按会计准则重算的每股数据，如财报 EPS)。
 
     F(D, T] = 除权日在 (D, T] 内的 events 比率之积；除权日 = D 的算已含在原始值里
@@ -2884,7 +2885,10 @@ def _split_events(codes: list, market: str, allotment: bool) -> pd.DataFrame:
         'cn': ('split', 'allotment', 'stock_daily'),
         'us': ('us_split', 'us_allotment', 'us_stock_daily'),
         'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
+        'us_fund': ('us_fund_split', None, 'us_fund_daily'),   # 基金没有配股
     }[market]
+    if allotment and allot is None:
+        raise ValueError(f"later_factor: {market} 没有配股表，只能用 events='A'")
     shares = list(codes)
     parts = []
     a = QT_DATA_SOURCE.read_security_data(split, shares=shares, primary_key_in_index=False, relabel=True)

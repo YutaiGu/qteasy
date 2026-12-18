@@ -93,7 +93,7 @@ table_name(key):            数据表的名称（主键）自定义表名称不�
                             -  mins: 分钟数据表，包含分钟线数据
                             -  reference: 参考数据表，包含各种与任何特定资产都无关的参考数据，如宏观经济数据等
 
-4, asset_type:              表内数据对应的资产类型，none表示不对应任何特定资产类型；E / E-US / E-HK 为 A 股 / 美股 / 港股股票
+4, asset_type:              表内数据对应的资产类型，none表示不对应任何特定资产类型；E / E-US / E-HK / E-GL 为 A 股 / 美股 / 港股 / 全球(美港 A 以外)股票
 
 5, freq:                    表内数据的频率，如分钟、日、周等
                             设置为'D'、'W'等，用于筛选不同的数据表
@@ -165,6 +165,9 @@ TABLE_MASTERS = {
 
     'us_stock_basic':
         ['us_stock_basic', '美股基本信息', 'basics', 'E-US', 'none', '', '', ''],
+
+    'global_stock_basic':
+        ['global_stock_basic', '全球股票基本信息(美港 A 以外)', 'basics', 'E-GL', 'none', '', '', ''],
 
 
     'stock_names':  # Complete, 股票名称变更
@@ -301,6 +304,9 @@ TABLE_MASTERS = {
 
     'estimates_fmp':
         ['us_estimates', 'A股盈利预测快照(FMP, 只有季度)', 'report', 'E', 'q', '', '', ''],
+
+    'global_estimates':
+        ['global_estimates', '全球股票盈利预测快照(美港 A 以外)', 'report', 'E-GL', 'q', '', '', ''],
 
     'us_income':
         ['us_income', '美股利润表', 'report', 'E-US', 'q', '', '', ''],
@@ -783,6 +789,19 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]
         },
 
+    'global_stock_basic':  # 全球(美港 A 以外)股票基本信息表：us_stock_basic 的结构；只有快照表，没有全量标记列
+        {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'exchange', 'sector', 'industry', 'country', 'currency',
+                        'isin', 'list_date', 'cur_code', 'src_error', 'in_pool'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(255)', 'varchar(10)', 'varchar(40)', 'varchar(80)',
+                        'varchar(4)', 'varchar(3)', 'varchar(12)', 'date', 'varchar(20)', 'varchar(1)', 'varchar(1)'],
+         'remarks':    ['股票代码(FMP 写法，带交易所后缀，如 7203.T)', '起始日', '截止日(空为现在的行)', '公司名称', '交易所(FMP 简称，如 JPX)',
+                        '板块', '行业', '国家', '交易币种(FMP 原样，如 JPY、GBp)', 'ISIN',
+                        '上市日(FMP ipoDate；早于 FMP 数据起点的为数据起点，如 2000-01-03)', '现代码(同一只证券各行相同)',
+                        '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'],
+         'prime_keys': [0, 1]
+        },
+
     'name_changes':  # 股票名称变更表
         {'columns':    ['ts_code', 'start_date', 'name', 'end_date', 'ann_date', 'change_reason'],
          'dtypes':     ['varchar(9)', 'date', 'varchar(8)', 'date', 'date', 'text'],
@@ -1048,7 +1067,28 @@ TABLE_SCHEMA = {
                         '目标价', '股息率(%)',
                         'EPS预测师数', '营收预测师数',
                         'GAAP EPS均值(IBES GPS；FMP 不提供)',
-                        '拆股因子(IBES 行 = later_factor 的 F(快照日, 2026-08-20]，A、E：eps/gps 已乘回当时的原始值，接口原值 = 每股值 ÷ 本列；FMP 行为空)'],
+                        '拆股因子(IBES 行 = later_factor 的 F(快照日, 版本日]，A、E：eps/gps 已乘回当时的原始值，接口原值 = 每股值 ÷ 本列；FMP 行为空)'],
+         'prime_keys': [0, 1, 2, 3]
+         },
+
+    'global_estimates':  # 全球(美港 A 以外)盈利预测快照：us_estimates 中 FMP 给的列，接口原样；不存币种(FMP 不给，只能推算)
+        {'columns':    ['ts_code', 'trade_date', 'target_date', 'cumulative',
+                        'eps', 'eps_high', 'eps_low',
+                        'revenue', 'revenue_high', 'revenue_low',
+                        'net_profit', 'net_profit_high', 'net_profit_low',
+                        'ebitda', 'ebitda_high', 'ebitda_low',
+                        'ebit', 'ebit_high', 'ebit_low',
+                        'sga_expense', 'sga_expense_high', 'sga_expense_low',
+                        'num_analysts_eps', 'num_analysts_revenue'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'tinyint'] + ['double'] * 18 + ['int', 'int'],
+         'remarks':    ['股票代码', '快照日期(NYSE时区，随美股日更)', '预测目标期截止日(FMP 的 date，原样)', '累计(FMP period=quarter 记 0，annual 记 1)',
+                        'EPS均值', 'EPS高', 'EPS低',
+                        '营业收入均值', '营业收入高', '营业收入低',
+                        '净利润均值', '净利润高', '净利润低',
+                        'EBITDA均值', 'EBITDA高', 'EBITDA低',
+                        'EBIT均值', 'EBIT高', 'EBIT低',
+                        'SG&A均值', 'SG&A高', 'SG&A低',
+                        'EPS预测师数', '营收预测师数'],
          'prime_keys': [0, 1, 2, 3]
          },
 

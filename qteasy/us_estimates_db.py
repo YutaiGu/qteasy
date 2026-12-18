@@ -16,6 +16,7 @@ class EstimateDatabase:
     各市场做子类，声明自己的 TABLE / SCHEMA / PRIMARY_KEYS 及源专属逻辑：
       UsEstimateDatabase   美股(FMP 源)    -> us_estimates
       HkEstimateDatabase   港股(FMP 源)    -> hk_estimates
+      GlobalEstimateDatabase 美港 A 以外(FMP 源) -> global_estimates
       AEstimateDatabase    A股(tushare 源)  -> estimates
     去重/写库逻辑只写一遍，靠 self.TABLE / self.COMPARE_KEYS 多态适配各自的表。
 
@@ -23,7 +24,8 @@ class EstimateDatabase:
     确定，cumulative 按 FMP 的 period(quarter 0、annual 1)；A 股 report_rc 给财年和期别，一期由
     (fiscal_year, target_period, cumulative) 确定，target_period 同 report_rc.period(Q1 / Q2 / Q3 / Y，全是年初累计)。
     和财报配对在读取时按截止日算，不存配对结果。金额为申报币种(currency 列)；
-    只存尚未披露的期；相对上一版变动 >1% 才写一条。
+    report_rc 只存尚未披露的期；FMP 源存期末日在下载日前 1 年内的全部期，已披露的(FMP 给发布前最后一版，冻结)
+    也存，按已披露切在读取时做。report_rc 相对上一版变动 >1% 才写一条；FMP 源任一列有任何变化就写一条。
 
     另附一组共识加权的纯计算方法(score/skill/herding/weights/consensus)：按分析师历史准确度
     定权重，代替简单平均。只有拿得到单个分析师预测的市场用得上(A股 report_rc)；FMP 只给共识，
@@ -118,7 +120,8 @@ class EstimateDatabase:
                 round(float(value.max()), 4), round(float(value.min()), 4))
 
     def _changed(self, row, base) -> bool:
-        """row 相对基线 base 是否实质变化:任一比较键相对变动 > 容差(或基线缺失)。base=None 视为新增。"""
+        """row 相对基线 base 是否实质变化:任一比较键相对变动 > 容差(或基线缺失)。base=None 视为新增。
+        文本列(如 currency)不等即变化。"""
         if base is None:
             return True
         for c in self.COMPARE_KEYS:
@@ -126,6 +129,10 @@ class EstimateDatabase:
                 continue
             if pd.isna(row[c]) or pd.isna(base[c]):    # 缺值与有值之间 → 变化(如股息率首次出现)
                 return True
+            if isinstance(row[c], str) or isinstance(base[c], str):
+                if row[c] != base[c]:
+                    return True
+                continue
             a, b = float(row[c]), float(base[c])
             if abs(a - b) > abs(b) * self.COMPARE_TOL:
                 return True  # 相对变化超阈值 → 实质变化
@@ -148,7 +155,8 @@ class EstimateDatabase:
         period_keys = [k for k in self.PRIMARY_KEYS if k not in ('ts_code', 'trade_date')]   # 定一期的列，各表不同
         if 'target_date' in period_keys:
             existing = existing.assign(target_date=pd.to_datetime(existing['target_date']))
-        baseline = existing.sort_values('trade_date').groupby(period_keys).last()
+        # 每期最后一整行；不能用 groupby().last()，它逐列取最后的非空值，会把更早行(如 IBES 的 gps)拼进来
+        baseline = existing.sort_values('trade_date').groupby(period_keys).tail(1).set_index(period_keys)
         keep = []
         for _, row in df.iterrows():
             key = tuple(row[k] for k in period_keys)
@@ -200,11 +208,13 @@ class UsEstimateDatabase(EstimateDatabase):
         'num_analysts_eps':     'int',      # EPS 预测分析师数, 例: 15
         'num_analysts_revenue': 'int',      # 营收预测分析师数, 例: 12
         'gps':                  'double',   # 每股, GAAP EPS 均值, 只有 IBES 历史行有, FMP 不提供
-        'split_factor':         'double',   # IBES 行 = later_factor F(快照日, 2026-08-20], A、E; eps/gps 已乘回原始值, 接口原值 = eps/gps ÷ 本列; FMP 行为空
+        'split_factor':         'double',   # IBES 行 = later_factor F(快照日, 版本日], A、E; eps/gps 已乘回原始值, 接口原值 = eps/gps ÷ 本列; FMP 行为空
     }
     COLUMNS = list(SCHEMA)
     PRIMARY_KEYS = ['ts_code', 'trade_date', 'target_date', 'cumulative']
-    COMPARE_KEYS = EstimateDatabase.COMPARE_KEYS + ['gps', 'split_factor']   # 因子变了原始值就变了，也要记一条
+    # FMP 是接口原样：任一列有任何变化就记一条(change-log 无损，可还原每天的快照)
+    COMPARE_KEYS = list(pd.Index(COLUMNS).difference(PRIMARY_KEYS, sort=False))
+    COMPARE_TOL = 0
 
 
 class HkEstimateDatabase(UsEstimateDatabase):
@@ -215,6 +225,16 @@ class HkEstimateDatabase(UsEstimateDatabase):
 class AFmpEstimateDatabase(UsEstimateDatabase):
     """A 股的 FMP 季度预期：与 us_estimates 同结构，写入 estimates_fmp；年度在 estimates(tushare 源)。"""
     TABLE = 'estimates_fmp'
+
+
+class GlobalEstimateDatabase(UsEstimateDatabase):
+    """全球(美港 A 以外)的 FMP 预期：us_estimates 中 FMP 给的列，写入 global_estimates。
+    不存币种：FMP 不给，us/hk 的是从本地财报推算的；目标价、股息率、gps、split_factor 是别的源才有的。"""
+    TABLE = 'global_estimates'
+    SCHEMA = {k: v for k, v in UsEstimateDatabase.SCHEMA.items()
+              if k not in ('currency', 'target_price', 'dividend', 'gps', 'split_factor')}
+    COLUMNS = list(SCHEMA)
+    COMPARE_KEYS = list(pd.Index(COLUMNS).difference(UsEstimateDatabase.PRIMARY_KEYS, sort=False))
 
 
 class AEstimateDatabase(EstimateDatabase):

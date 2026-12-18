@@ -12,6 +12,7 @@
 #     fmp_api_key = YOUR_KEY
 # ======================================
 
+import io
 import time
 import warnings
 import requests
@@ -79,6 +80,8 @@ def _fmp_get(endpoint: str, **params) -> list:
         try:
             with requests.get(f'{_FMP_BASE}/{endpoint}', params=params, timeout=10,
                               proxies=_get_proxy()) as resp:
+                if resp.ok and resp.headers.get('content-type', '').startswith('text/csv'):   # bulk 接口返回 CSV：值一律原样文本
+                    return pd.read_csv(io.BytesIO(resp.content), dtype=str, keep_default_na=False).to_dict('records')
                 body = resp.json() if resp.ok else None
                 if isinstance(body, list):  # 正常数据一律是 list
                     return body
@@ -252,6 +255,80 @@ def _us_pool(exchange: str = 'ALL', renames: dict = None) -> pd.DataFrame:
     }, columns=columns)
     if exchange and str(exchange).upper() not in ('ALL', 'NONE', ''):
         res = res[res['exchange'] == str(exchange).upper()]
+    return res
+
+
+def global_stock_basic(**_) -> pd.DataFrame:  # C 行附带 start/end，用不上：基本信息只看此刻
+    """全球(美股、港股、A 股以外)股票基本信息：此刻的股票池和本地上次的样子找不同(sharadarfuncs._diff_rows，同美股)，
+    返回要写回的行。股票池只决定加哪些证券、更新现在的行的属性；掉出股票池的锁住、不再下载(DOWNLOAD_DESIGN #10)。
+
+    股票池 = IXUS(iShares Core MSCI Total International Stock ETF，跟踪 MSCI ACWI ex USA IMI)持仓 ∩ profile-bulk 在交易的。
+    持仓只留有交易所后缀、有 ISIN 的(没后缀的是现金、在美国上市的外国公司等)，去掉港股 .HK、A 股 .SS/.SZ(各有自己的表)；
+    同一代码有多行时取权重最大的一行。ISIN 取自持仓；名称、交易所、板块、行业、国家、交易币种、上市日取自 profile-bulk
+    (FMP 全部公司)；同一代码在 profile-bulk 里有多行的是数据源自己的脏数据，丢弃并警告。
+    FMP 没有改代码记录、不给退市日：上次在池、此刻不在的代码，和新出现的代码 ISIN 相同、上市日相同的算改了代码，其余锁住。
+    上市日只用有变化嫌疑的代码的(同美股)：上次在池、此刻不在的，和股票池里新出现的、锁住后回来的；没有上市日的新代码不加，记警告。
+    """
+    from qteasy import QT_DATA_SOURCE
+    from qteasy.datatables import get_built_in_table_schema
+    from qteasy.sharadarfuncs import _diff_rows
+    etf = 'IXUS'
+    excluded = ('.HK', '.SS', '.SZ')   # 港股、A 股
+    columns = get_built_in_table_schema('global_stock_basic')[0]
+    stored = QT_DATA_SOURCE.read_table_data('global_stock_basic', primary_key_in_index=False).reindex(columns=columns)
+
+    holdings = pd.DataFrame(guard('etf/holdings', dict(), lambda: _fmp_get('etf/holdings', symbol=etf)))
+    rows, part = [], 0
+    while True:   # 按 part 从 0 翻，越界报 400
+        try:
+            data = guard('profile-bulk', dict(), lambda: _fmp_get('profile-bulk', part=part))
+        except APIError as e:
+            if part > 0 and e.status == 400 and 'part' in str(e):
+                break
+            raise
+        rows.extend(data)
+        part += 1
+    profiles = pd.DataFrame(rows)
+    if holdings.empty or profiles.empty:
+        raise ValueError(f'etf/holdings({etf}) or profile-bulk returned no data')
+
+    asset, isin = holdings['asset'].fillna(''), holdings['isin'].fillna('')
+    held = holdings[asset.str.contains('.', regex=False) & ~asset.str.endswith(excluded) & (isin != '')]
+    held = held.sort_values('weightPercentage', ascending=False).drop_duplicates('asset').set_index('asset')
+    profiles = profiles[profiles['symbol'] != '']
+    several = profiles['symbol'].duplicated(keep=False)
+    dirty = sorted(held.index.intersection(profiles.loc[several, 'symbol']))
+    if dirty:
+        warnings.warn(f'profile-bulk: {dirty} have several rows, dropped')
+    profiles = profiles[~several].set_index('symbol').replace('', None)
+    codes = held.index.intersection(profiles.index[profiles['isActivelyTrading'] == 'true'])
+    p = profiles.loc[codes]
+    snapshot = pd.DataFrame({
+        'name':     p['companyName'],
+        'exchange': p['exchange'],
+        'sector':   p['sector'],
+        'industry': p['industry'],
+        'country':  p['country'],
+        'currency': p['currency'],
+        'isin':     held.loc[codes, 'isin'],
+    }, index=codes)
+
+    live = stored[stored['end_date'].isna()].set_index('ts_code')
+    was = set(live.index[live['in_pool'] == 'Y'])
+    gone, came = was - set(codes), set(codes) - was
+    asked = sorted((gone | came) & set(profiles.index))
+    list_date = pd.to_datetime(profiles.loc[asked, 'ipoDate'], format='%Y-%m-%d')
+    no_date = sorted(came & set(list_date.index[list_date.isna()]))
+    if no_date:
+        warnings.warn(f'profile-bulk: {no_date} have no ipoDate, not added')
+    list_date = list_date.dropna()
+    old_isin = live.loc[sorted(gone), 'isin'].dropna()
+    info = pd.DataFrame({'list_date': list_date, 'delist_date': pd.NaT,
+                         'related': [list(old_isin.index[old_isin == snapshot.loc[c, 'isin']]) if c in came else []
+                                     for c in list_date.index]}, index=list_date.index)
+    point = get_current_timezone_datetime('America/New_York').normalize()   # 随美股日更
+    res = _diff_rows(stored, info, snapshot, point)
+    logger_core.info(f'{len(res)} rows of global_stock_basic to write, pool {len(codes)} from {etf} holdings')
     return res
 
 
@@ -680,26 +757,14 @@ def _month_index(dates) -> pd.Series:
     return d.dt.year * 12 + d.dt.month - 1
 
 
-def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.DataFrame:
-    """单只股票的分析师一致预期快照(FMP analyst-estimates)，金额为财报申报币种，经 db.changelog 只留相对库内上一版
-    有实质变化的行。美股、港股共用，income_table / db 决定市场，time_zone 是该市场的时区(下载日按它取)。
-
-    只留期末日晚于最新已披露财报的期：财年结束到财报发布之间共识仍有效，不能按今天切。最新财报及其币种读本地依赖表
-    income_table(map 第 8 列声明，下载前已更新)；表里没有这只股(FMP 没有它的财报)则没有币种，跳过并警告。接口按 page
-    翻到空页，limit 最大 1000；quarter 不在套餐内时跳过并警告，annual 照常。
-    FMP 只给 date(各期结账日，未披露时是 12-30 / 03-30 这类近似日)，原样存 target_date；period=annual 记 cumulative 1，
-    quarter 记 0(半年报公司只有半年那两期)。不给期命名：和财报配对在读取时按截止日算。
-    FMP 对没人预测的指标填 0 而不是空：numAnalystsEps 为 0 时 eps/net_profit 置空，numAnalystsRevenue 为 0 时
-    revenue 置空，两者都为 0 的整条丢弃。另有人数不为 0 但 eps 和 net_profit 同时为 0 的(如腾讯 2030 年度，25 人)，
-    也是没有预测，同样置空。缺 date(主键)的记录是数据源自己的脏数据，丢弃并警告。
-    数值列不信任接口回传的类型，按 SCHEMA 转换后再交 changelog 比较。
-    """
+def _income_currency(ts_code: str, income_table: str):
+    """FMP 预期的币种 = 本地财报的申报币种(FMP 不给)，读本地依赖表 income_table(map 第 8 列声明，下载前已更新)；
+    表里没有这只股(FMP 没有它的财报)或没有数值时为 None，并警告。"""
     from qteasy import QT_DATA_SOURCE
     income = QT_DATA_SOURCE.read_security_data(income_table, shares=ts_code, primary_key_in_index=False)
     if income.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: not in {income_table}, currency unknown, skipped')
-        return pd.DataFrame(columns=db.COLUMNS)
-    reported = pd.to_datetime(income['end_date']).max()
+        return None
     # 预测是财报的申报币种。同一期还有财报日历的 EPS 行(_fmp_eps，只有 eps_adjusted，交易币种：ADR 是美元，港股是港元，
     # 常是空的)，取到它就把人民币、日元等的预测标成美元、港元，所以只看财报行：除 EPS 行那两列外还有数的行
     values = income.drop(columns=['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source',
@@ -707,9 +772,26 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
     filled = income[values.notna().any(axis=1)]
     if filled.empty:
         warnings.warn(f'FMP analyst-estimates {ts_code}: {income_table} has no values, currency unknown, skipped')
-        return pd.DataFrame(columns=db.COLUMNS)
+        return None
     fmp_rows = filled[filled['source'] == 'fmp']   # 预测是 FMP 的币种；没有 FMP 财报的只能用本市场财报的
-    currency = (filled if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
+    return (filled if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
+
+
+def _fmp_estimates(ts_code: str, db, time_zone: str, **fixed) -> pd.DataFrame:
+    """单只股票的分析师一致预期快照(FMP analyst-estimates)，经 db.changelog 只留相对库内上一版有变化的行(任一列)。
+    美股、港股、全球共用，db 决定写哪张表、留哪些列，time_zone 是下载日按哪个时区取；fixed 是每行相同的列(如 currency)。
+
+    只留期末日在下载日前 1 年内的期，按 FMP 的期末日切，不看本地财报：已披露的期 FMP 给发布前最后一版(冻结)，
+    原样存，经 changelog 和库内发布前那版相同而不多写；更早的期 FMP 一直回溯到上市初年(AAPL 1996)，按今天的股数
+    重算，不存。按已披露切在读取时做。接口按 page 翻到空页，limit 最大 1000；quarter 不在套餐内时跳过并警告，
+    annual 照常。
+    FMP 只给 date(各期结账日，未披露时是 12-30 / 03-30 这类近似日)，原样存 target_date；period=annual 记 cumulative 1，
+    quarter 记 0(半年报公司只有半年那两期)。不给期命名：和财报配对在读取时按截止日算。
+    FMP 对没人预测的指标填 0 而不是空：numAnalystsEps 为 0 时 eps/net_profit 置空，numAnalystsRevenue 为 0 时
+    revenue 置空，两者都为 0 的整条丢弃。另有人数不为 0 但 eps 和 net_profit 同时为 0 的(如腾讯 2030 年度，25 人)，
+    也是没有预测，同样置空。缺 date(主键)的记录是数据源自己的脏数据，丢弃并警告。
+    数值列不信任接口回传的类型，按 SCHEMA 转换后再交 changelog 比较。
+    """
     fmp_map = {
         'epsAvg': 'eps', 'epsHigh': 'eps_high', 'epsLow': 'eps_low',
         'revenueAvg': 'revenue', 'revenueHigh': 'revenue_high', 'revenueLow': 'revenue_low',
@@ -747,14 +829,14 @@ def _fmp_estimates(ts_code: str, income_table: str, db, time_zone: str) -> pd.Da
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
         raw = raw[~dirty].reset_index(drop=True)
-    keep = _month_index(raw['date']) > _month_index([reported]).iloc[0]                     # 只留未披露的期
-    raw = raw[keep].reset_index(drop=True)
+    today = get_current_timezone_datetime(time_zone).normalize()                        # 下载日，按表所属市场
+    raw = raw[raw['date'] > today - pd.DateOffset(years=1)].reset_index(drop=True)
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
-        trade_date=get_current_timezone_datetime(time_zone).normalize(),   # 下载日，按表所属市场
+        trade_date=today,
         target_date=raw['date'],
         cumulative=raw['_annual'].astype(int),
-        currency=currency,
+        **fixed,
     ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
         if dt == 'date':
@@ -777,22 +859,34 @@ def us_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import UsEstimateDatabase
-    return _fmp_estimates(ts_code, 'us_income', UsEstimateDatabase(), 'America/New_York')
+    db, currency = UsEstimateDatabase(), _income_currency(ts_code, 'us_income')
+    return pd.DataFrame(columns=db.COLUMNS) if currency is None else \
+        _fmp_estimates(ts_code, db, 'America/New_York', currency=currency)
 
 
 def hk_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import HkEstimateDatabase
-    return _fmp_estimates(ts_code, 'hk_income', HkEstimateDatabase(), 'Asia/Hong_Kong')
+    db, currency = HkEstimateDatabase(), _income_currency(ts_code, 'hk_income')
+    return pd.DataFrame(columns=db.COLUMNS) if currency is None else \
+        _fmp_estimates(ts_code, db, 'Asia/Hong_Kong', currency=currency)
+
+
+def global_estimates(ts_code: str = None, **_) -> pd.DataFrame:
+    """全球(美港 A 以外)的 FMP 预期快照：同 _fmp_estimates，不存币种。下载日按美东取：随美股日更，一天一版。"""
+    if ts_code is None:
+        return pd.DataFrame()
+    from .us_estimates_db import GlobalEstimateDatabase
+    return _fmp_estimates(ts_code, GlobalEstimateDatabase(), 'America/New_York')
 
 
 def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     """A 股的 FMP 季度预期快照，只取 quarter：年度共识用 tushare report_rc 加权算的 estimates，FMP 人数少得多；
-    季度 tushare 几乎没有，FMP 的作补充。写入 estimates_fmp，经 changelog 只留有实质变化的行。
+    季度 tushare 几乎没有，FMP 的作补充。写入 estimates_fmp，经 changelog 只留相对库内上一版有变化的行。
 
-    FMP 代码：.SH → .SS，.SZ 不变；入库仍用 tushare 代码。币种恒为 CNY。只留期末日晚于最新已披露财报的期，
-    最新财报读本地 income(tushare 的表，先更新好)，没有这只股则跳过并警告。接口按 page 翻到空页，limit 最大 1000。
+    FMP 代码：.SH → .SS，.SZ 不变；入库仍用 tushare 代码。币种恒为 CNY。只留期末日在下载日前 1 年内的期，
+    规则同 _fmp_estimates(已披露的也存，按已披露切在读取时做)，不读本地财报。接口按 page 翻到空页，limit 最大 1000。
     date 是结账日，原样存 target_date；FMP 的季度预测是单季，cumulative 0。A 股法定按季末结账，结账月不是 3 / 6 / 9 / 12 的
     是 FMP 自己给错的，丢弃并警告。没人预测的指标 FMP 填 0：按人数为 0、或 eps 与 net_profit 同时为 0 置空，两个人数都为 0 整条丢弃；
     缺 date 的记录丢弃并警告；数值列按 SCHEMA 转换后再比较。
@@ -800,7 +894,6 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import AFmpEstimateDatabase
-    from qteasy import QT_DATA_SOURCE
     db = AFmpEstimateDatabase()
     symbol = ts_code[:-3] + '.SS' if ts_code.endswith('.SH') else ts_code
     fmp_map = {
@@ -812,12 +905,6 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
         'sgaExpenseAvg': 'sga_expense', 'sgaExpenseHigh': 'sga_expense_high', 'sgaExpenseLow': 'sga_expense_low',
         'numAnalystsEps': 'num_analysts_eps', 'numAnalystsRevenue': 'num_analysts_revenue',
     }
-    income = QT_DATA_SOURCE.read_security_data('income', shares=ts_code, primary_key_in_index=False)
-    if income.empty:
-        warnings.warn(f'FMP analyst-estimates {ts_code}: not in income, latest reported period unknown, skipped')
-        return pd.DataFrame(columns=db.COLUMNS)
-    reported = _month_index([pd.to_datetime(income['end_date']).max()]).iloc[0]   # 最新已披露财报的结账月
-
     items, page = [], 0
     while True:
         data = guard('analyst-estimates', dict(ts_code=symbol), lambda ts_code:
@@ -839,11 +926,11 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {int(dirty.sum())} records not at a quarter end '
                       f'({sorted(set(raw.loc[dirty, "date"].dt.strftime("%Y-%m-%d")))[:5]})')
-    keep = ~dirty & (month > reported)                                         # 只留未披露的期
-    raw = raw[keep]
+    today = get_current_timezone_datetime('Asia/Shanghai').normalize()          # 下载日，按表所属市场
+    raw = raw[~dirty & (raw['date'] > today - pd.DateOffset(years=1))]
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
-        trade_date=get_current_timezone_datetime('Asia/Shanghai').normalize(),   # 下载日，按表所属市场
+        trade_date=today,
         target_date=raw['date'],
         cumulative=0,
         currency='CNY',

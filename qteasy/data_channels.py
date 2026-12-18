@@ -2240,6 +2240,11 @@ FMP_API_MAP = {
         # Sharadar actions        ['none', 'none', '', '', 'Y', '']：只取 tickerchangefrom，同 us_split 的接口；声明全量不查
         ['us_stock_basic', 'exchange', 'list', 'ALL', '', 'C', ''],
 
+    'global_stock_basic':  # [已审 20261218] 函数内串两个接口，等价于两行：
+        # etf/holdings(IXUS)  ['symbol', 'list', 'IXUS', '', 'C', '']：同 us_stock_basic
+        # profile-bulk        ['none', 'none', '', '', 'C', '']：返回 CSV；文档只有 part 参数，未写页数与越界；按 part 从 0 翻，越界返回 400(实测)；同一 part 隔几秒重复请求返回 429(实测)
+        ['global_stock_basic', 'none', 'none', '', '', 'C', ''],
+
   # 停用，改由理杏仁下载(LIXINGREN_API_MAP)。
   # 'hk_stock_basic':  # [已审 20261012] company-screener 按 page 翻到空页；analyst-estimates、profile 只认 symbol
   #     ['hk_stock_basic', 'none', 'none', '', '', 'C', ''],
@@ -2319,7 +2324,10 @@ FMP_API_MAP = {
     'hk_estimates':  # [已审 20261007] 与 us_estimates 同一个接口
         ['hk_estimates', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', '', 'hk_income'],
 
-    'estimates_fmp':  # [已审 20261007] 与 us_estimates 同一个接口，只取 quarter；依赖 tushare 的 income 表
+    'global_estimates':  # [已审 20261012] 同 us_estimates
+        ['global_estimates', 'ts_code', 'table_index', 'global_stock_basic', '', 'C', ''],
+
+    'estimates_fmp':  # [已审 20261007] 与 us_estimates 同一个接口，只取 quarter
         ['estimates_fmp', 'ts_code', 'table_index', 'stock_basic', '', 'C', ''],
 
     'us_income':
