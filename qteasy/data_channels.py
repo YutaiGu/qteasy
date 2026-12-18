@@ -2318,11 +2318,11 @@ FMP_API_MAP = {
     'us_treasury':  # [已审 20261012] treasury-rates：from/to 两端包含，区间最多 90 天(文档)；1990年起
         ['us_treasury', 'none', 'none', '', '', 'Y', '89'],
 
-    'us_estimates':  # [已审 20261012] analyst-estimates：symbol+period(annual/quarter)，按 page 翻到空页，默认页 10 条、传文档最大 limit 1000；币种同财报申报币种；低档套餐无 quarter 时跳过
-        ['us_estimates', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_income'],
+    'us_estimates':  # [已审 20261012] analyst-estimates：symbol+period(annual/quarter)，按 page 翻到空页，默认页 10 条、传文档最大 limit 1000；不给币种；低档套餐无 quarter 时跳过
+        ['us_estimates', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', ''],
 
     'hk_estimates':  # [已审 20261007] 与 us_estimates 同一个接口
-        ['hk_estimates', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', '', 'hk_income'],
+        ['hk_estimates', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', ''],
 
     'global_estimates':  # [已审 20261012] 同 us_estimates
         ['global_estimates', 'ts_code', 'table_index', 'global_stock_basic', '', 'C', ''],

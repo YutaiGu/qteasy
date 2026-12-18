@@ -1057,7 +1057,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double',
                         'double', 'double',
                         'int', 'int', 'double', 'double'],
-         'remarks':    ['股票代码', '快照日期(NYSE时区)', '预测目标期截止日(FMP 的 date，原样)', '累计(FMP period=quarter 记 0，annual 记 1)', '币种(同财报申报币种)',
+         'remarks':    ['股票代码', '快照日期(NYSE时区)', '预测目标期截止日(FMP 的 date，原样)', '累计(FMP period=quarter 记 0，annual 记 1)', '币种(IBES 行为 IBES 给的 CURCODE；FMP 不给：美港 FMP 行为空，读取时按财报申报币种补，A 股恒为 CNY)',
                         'EPS均值', 'EPS高', 'EPS低',
                         '营业收入均值', '营业收入高', '营业收入低',
                         '净利润均值', '净利润高', '净利润低',

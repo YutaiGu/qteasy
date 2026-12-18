@@ -10,6 +10,29 @@ ERROR_FLOOR = 1e-3      # 误差下限占实际值的比例，避免 log(0)
 MAX_HERDING = 0.95      # 抱团程度上限，避免权重塌缩到单个人
 
 
+def fill_currency(est: pd.DataFrame, income: pd.DataFrame) -> pd.DataFrame:
+    """美港预期里 FMP 行的币种：库里为空(FMP 不给)，读取时补成观测日当时本地财报的申报币种；IBES 行有自己的，不动。
+    当时 = end_date 不晚于 trade_date 的最后一期财报行；这只股有 FMP 财报的只看 FMP 的(预测是 FMP 的)。
+    只看财报行：同一期还有财报日历的 EPS 行(只有 eps_adjusted，交易币种：ADR 是美元，港股是港元)，取到它会把人民币、
+    日元等的预测标成美元、港元。找不到的仍为空，折算时为 NaN、不出数。est、income 都是库里原样的列。"""
+    missing = est['currency'].isna()
+    if not missing.any() or income.empty:
+        return est
+    values = income.drop(columns=['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source',
+                                  'filing_date', 'fiscal_year', 'eps_adjusted', 'split_factor'], errors='ignore')
+    filled = income[values.notna().any(axis=1)]
+    fmp = filled['source'].eq('fmp')
+    filled = filled[fmp | ~fmp.groupby(filled['ts_code']).transform('any')]
+    left = pd.DataFrame({'ts_code': est.loc[missing, 'ts_code'], 'day': pd.to_datetime(est.loc[missing, 'trade_date']),
+                         'row': est.index[missing]}).sort_values('day')
+    right = pd.DataFrame({'ts_code': filled['ts_code'], 'day': pd.to_datetime(filled['end_date']),
+                          'currency': filled['currency']}).sort_values('day')
+    hit = pd.merge_asof(left, right, on='day', by='ts_code')
+    est = est.copy()
+    est.loc[hit['row'].values, 'currency'] = hit['currency'].values
+    return est
+
+
 class EstimateDatabase:
     """一致预期领域基类（source/市场无关）：统一的 changelog 去重 + insert 写入。
 
@@ -23,7 +46,8 @@ class EstimateDatabase:
     一期怎么定按源给什么存，不自己算：FMP 源(美股、港股、A 股季度)只给目标期截止日，一期由 (target_date, cumulative)
     确定，cumulative 按 FMP 的 period(quarter 0、annual 1)；A 股 report_rc 给财年和期别，一期由
     (fiscal_year, target_period, cumulative) 确定，target_period 同 report_rc.period(Q1 / Q2 / Q3 / Y，全是年初累计)。
-    和财报配对在读取时按截止日算，不存配对结果。金额为申报币种(currency 列)；
+    和财报配对在读取时按截止日算，不存配对结果。金额为申报币种：IBES 行 currency 列是 IBES 给的；FMP 不给，美港 FMP 行为空，
+    读取时用 fill_currency 按财报补(A 股恒为 CNY)；
     report_rc 只存尚未披露的期；FMP 源存期末日在下载日前 1 年内的全部期，已披露的(FMP 给发布前最后一版，冻结)
     也存，按已披露切在读取时做。report_rc 相对上一版变动 >1% 才写一条；FMP 源任一列有任何变化就写一条。
 
@@ -177,14 +201,14 @@ class EstimateDatabase:
 class UsEstimateDatabase(EstimateDatabase):
     """美股一致预期(FMP 源)：写入 us_estimates；build 在 fmpfuncs.us_estimates。"""
     TABLE = 'us_estimates'
-    # 金额单位: 财报申报币种(currency 列)，与财报三表同口径，估值时再折算
+    # 金额单位: 财报申报币种，与财报三表同口径，估值时再折算；FMP 行的币种为空，读取时 fill_currency 补
     # 精度: 无代码层截断, 精度由各数据源保证
     SCHEMA = {
         'ts_code':              'varchar',  # 美股代码, 无后缀, 例: 'AAPL'
         'trade_date':           'date',     # 快照日(美东时区), 例: '2025-07-25'
         'target_date':          'date',     # 预测目标期截止日(FMP 的 date, 原样), 例: '2025-09-27'
         'cumulative':           'int',      # FMP period: quarter 记 0, annual 记 1
-        'currency':             'varchar',  # 币种, 同财报申报币种, 例: 'USD' / 'TWD'
+        'currency':             'varchar',  # 币种, IBES 行为 IBES 给的 CURCODE, 例: 'USD' / 'TWD'; FMP 行为空(FMP 不给)
         'eps':                  'double',   # 每股, 均值, 例: 7.25
         'eps_high':             'double',   # 每股, 最高预测
         'eps_low':              'double',   # 每股, 最低预测
@@ -229,7 +253,7 @@ class AFmpEstimateDatabase(UsEstimateDatabase):
 
 class GlobalEstimateDatabase(UsEstimateDatabase):
     """全球(美港 A 以外)的 FMP 预期：us_estimates 中 FMP 给的列，写入 global_estimates。
-    不存币种：FMP 不给，us/hk 的是从本地财报推算的；目标价、股息率、gps、split_factor 是别的源才有的。"""
+    不存币种：FMP 不给；目标价、股息率、gps、split_factor 是别的源才有的。"""
     TABLE = 'global_estimates'
     SCHEMA = {k: v for k, v in UsEstimateDatabase.SCHEMA.items()
               if k not in ('currency', 'target_price', 'dividend', 'gps', 'split_factor')}

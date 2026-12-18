@@ -757,29 +757,10 @@ def _month_index(dates) -> pd.Series:
     return d.dt.year * 12 + d.dt.month - 1
 
 
-def _income_currency(ts_code: str, income_table: str):
-    """FMP 预期的币种 = 本地财报的申报币种(FMP 不给)，读本地依赖表 income_table(map 第 8 列声明，下载前已更新)；
-    表里没有这只股(FMP 没有它的财报)或没有数值时为 None，并警告。"""
-    from qteasy import QT_DATA_SOURCE
-    income = QT_DATA_SOURCE.read_security_data(income_table, shares=ts_code, primary_key_in_index=False)
-    if income.empty:
-        warnings.warn(f'FMP analyst-estimates {ts_code}: not in {income_table}, currency unknown, skipped')
-        return None
-    # 预测是财报的申报币种。同一期还有财报日历的 EPS 行(_fmp_eps，只有 eps_adjusted，交易币种：ADR 是美元，港股是港元，
-    # 常是空的)，取到它就把人民币、日元等的预测标成美元、港元，所以只看财报行：除 EPS 行那两列外还有数的行
-    values = income.drop(columns=['ts_code', 'end_date', 'period', 'cumulative', 'currency', 'source',
-                                  'filing_date', 'fiscal_year', 'eps_adjusted', 'split_factor'], errors='ignore')
-    filled = income[values.notna().any(axis=1)]
-    if filled.empty:
-        warnings.warn(f'FMP analyst-estimates {ts_code}: {income_table} has no values, currency unknown, skipped')
-        return None
-    fmp_rows = filled[filled['source'] == 'fmp']   # 预测是 FMP 的币种；没有 FMP 财报的只能用本市场财报的
-    return (filled if fmp_rows.empty else fmp_rows).sort_values('end_date').iloc[-1]['currency']
-
-
-def _fmp_estimates(ts_code: str, db, time_zone: str, **fixed) -> pd.DataFrame:
+def _fmp_estimates(ts_code: str, db, time_zone: str) -> pd.DataFrame:
     """单只股票的分析师一致预期快照(FMP analyst-estimates)，经 db.changelog 只留相对库内上一版有变化的行(任一列)。
-    美股、港股、全球共用，db 决定写哪张表、留哪些列，time_zone 是下载日按哪个时区取；fixed 是每行相同的列(如 currency)。
+    美股、港股、全球共用，db 决定写哪张表、留哪些列，time_zone 是下载日按哪个时区取。
+    FMP 不给币种，不存(美港的 currency 列留空，读取时 us_estimates_db.fill_currency 按财报补)。
 
     只留期末日在下载日前 1 年内的期，按 FMP 的期末日切，不看本地财报：已披露的期 FMP 给发布前最后一版(冻结)，
     原样存，经 changelog 和库内发布前那版相同而不多写；更早的期 FMP 一直回溯到上市初年(AAPL 1996)，按今天的股数
@@ -836,7 +817,6 @@ def _fmp_estimates(ts_code: str, db, time_zone: str, **fixed) -> pd.DataFrame:
         trade_date=today,
         target_date=raw['date'],
         cumulative=raw['_annual'].astype(int),
-        **fixed,
     ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
         if dt == 'date':
@@ -859,18 +839,14 @@ def us_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import UsEstimateDatabase
-    db, currency = UsEstimateDatabase(), _income_currency(ts_code, 'us_income')
-    return pd.DataFrame(columns=db.COLUMNS) if currency is None else \
-        _fmp_estimates(ts_code, db, 'America/New_York', currency=currency)
+    return _fmp_estimates(ts_code, UsEstimateDatabase(), 'America/New_York')
 
 
 def hk_estimates(ts_code: str = None, **_) -> pd.DataFrame:
     if ts_code is None:
         return pd.DataFrame()
     from .us_estimates_db import HkEstimateDatabase
-    db, currency = HkEstimateDatabase(), _income_currency(ts_code, 'hk_income')
-    return pd.DataFrame(columns=db.COLUMNS) if currency is None else \
-        _fmp_estimates(ts_code, db, 'Asia/Hong_Kong', currency=currency)
+    return _fmp_estimates(ts_code, HkEstimateDatabase(), 'Asia/Hong_Kong')
 
 
 def global_estimates(ts_code: str = None, **_) -> pd.DataFrame:
