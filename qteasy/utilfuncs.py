@@ -2895,11 +2895,11 @@ def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarr
     return out
 
 
-FACTOR_TABLES = {   # 市场: (A 表, E 表, 原始价日线)
-    'cn': ('split', 'allotment', 'stock_daily'),
-    'us': ('us_split', 'us_allotment', 'us_stock_daily'),
-    'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
-    'us_fund': ('us_fund_split', None, 'us_fund_daily'),   # 基金没有配股
+FACTOR_TABLES = {   # 市场: (A 表, E 表, 原始价日线, 基本信息表(取上市日))
+    'cn': ('split', 'allotment', 'stock_daily', 'stock_basic'),
+    'us': ('us_split', 'us_allotment', 'us_stock_daily', 'us_stock_basic'),
+    'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily', 'hk_stock_basic'),
+    'us_fund': ('us_fund_split', None, 'us_fund_daily', None),   # 基金没有配股；us_fund_basic 没有上市日
 }
 CONV_TABLES = {'cn': 'stock_conv_factor', 'us': 'us_stock_conv_factor', 'hk': 'hk_stock_conv_factor',
                'us_fund': 'us_fund_conv_factor'}
@@ -2907,24 +2907,35 @@ CONV_TABLES = {'cn': 'stock_conv_factor', 'us': 'us_stock_conv_factor', 'hk': 'h
 
 def conv_factor(ts_code: str, market: str, start: str = None, end: str = None) -> pd.DataFrame:
     """转换因子表(CONV_TABLES)一只证券的行：每个除权日一行，当天的 A、E 比率。
-    [start, end] 里有拆合股或配股才算(日更时绝大多数证券没有，返回空)；有就按这只证券的全部事件从头算，所有行一起写：
+    日更：[start, end] 里有拆合股或配股才算(绝大多数证券没有，返回空)；声明全量(api_guard.is_full)不看窗口，都算
+    (全量起点之前的事件也要进表，只有这类事件的证券按窗口会被跳过、却打上全量标记)。算就按这只证券的全部事件从头算，所有行一起写：
     事件改了、补了都按当前事件表重算，不递推。按证券读(read_security_data)，每行的代码照事件表存的。
       A 比率 = numerator / denominator
       E 比率 = P(1+r) / (P + r·S)：P 除权日前最后一个原始收盘价，r 每股配几股，S 配股价；S ≥ P 没有白送部分，取 1
-    算不出的比率(没有价格、字段为空)为 NaN，不当作 1。
+    算不出的比率(没有价格、字段为空)为 NaN，不当作 1。上市日及之前的事件不算(同 us_stock_adj_factor)。
     """
     if ts_code is None:
         return pd.DataFrame()
-    from qteasy import QT_DATA_SOURCE
-    split, allot, daily = FACTOR_TABLES[market]
+    from qteasy import QT_DATA_SOURCE, api_guard
+    split, allot, daily, basic = FACTOR_TABLES[market]
     tables = [t for t in (split, allot) if t is not None]
-    if all(QT_DATA_SOURCE.read_security_data(t, shares=ts_code, start=start, end=end).empty for t in tables):
+    if not api_guard.is_full() and \
+            all(QT_DATA_SOURCE.read_security_data(t, shares=ts_code, start=start, end=end).empty for t in tables):
         return pd.DataFrame()
-    a = QT_DATA_SOURCE.read_security_data(split, shares=ts_code, primary_key_in_index=False)
+    listed = pd.Timestamp.min
+    if basic:   # 同 us_stock_adj_factor：基本信息表现在的行的上市日；空的不筛
+        b = QT_DATA_SOURCE.read_security_data(basic, shares=ts_code, primary_key_in_index=False)
+        d = pd.to_datetime(b.loc[b['end_date'].isna(), 'list_date']).max() if not b.empty else pd.NaT
+        listed = listed if pd.isna(d) else d
+
+    def listed_only(df):   # 上市日及之前的事件不算：上市前的股份转换，或代码被别的证券用过时留下的
+        return df[pd.to_datetime(df['ex_date']) > listed] if not df.empty else df
+    a = listed_only(QT_DATA_SOURCE.read_security_data(split, shares=ts_code, primary_key_in_index=False))
     a = pd.DataFrame({'ts_code': a['ts_code'], 'ex_date': pd.to_datetime(a['ex_date']),
                       'ratio_a': a['numerator'].astype(float) / a['denominator'].astype(float)}) if not a.empty \
         else _empty_events('ratio_a')
-    e = QT_DATA_SOURCE.read_security_data(allot, shares=ts_code, primary_key_in_index=False) if allot else pd.DataFrame()
+    e = listed_only(QT_DATA_SOURCE.read_security_data(allot, shares=ts_code, primary_key_in_index=False)) if allot \
+        else pd.DataFrame()
     if not e.empty:
         e = e.assign(ex_date=pd.to_datetime(e['ex_date'])).sort_values('ex_date')
         # 停牌可能很长，P 取除权日前最后一个收盘价，不设回看窗口
