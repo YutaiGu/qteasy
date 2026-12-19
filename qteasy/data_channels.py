@@ -1885,6 +1885,9 @@ TUSHARE_API_MAP = {
     'fund_adj_factor':
         ['fund_adj', 'trade_date', 'trade_date', '19980407', '', '', ''],
 
+    'stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
+        ['stock_conv_factor', 'ts_code', 'table_index', 'stock_basic', '', 'C', ''],
+
     'stock_indicator':  # [已审 20261012] daily_basic 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
         [['daily_basic', 'trade_date', 'trade_date', '19990101', '', 'C', ''],
          ['daily_basic', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
@@ -2394,6 +2397,9 @@ FMP_API_MAP = {
     'us_fund_adj_factor':  # 与 us_stock_adj_factor 同一个函数，ETF 没有分拆，不用股数分辨
         ['us_fund_adj_factor', 'ts_code', 'table_index', 'us_fund_basic', '', 'C', '', 'us_fund_daily,us_fund_dividend,us_fund_split'],
 
+    'us_fund_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
+        ['us_fund_conv_factor', 'ts_code', 'table_index', 'us_fund_basic', '', 'C', ''],
+
     'us_cashflow':  # [已审 20261012]
         # latest-financial-statements：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司
         [['us_cashflow_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic'],
@@ -2429,6 +2435,9 @@ LIXINGREN_API_MAP = {
 
     'hk_stock_adj_factor':  # [已审 20261020] 与 hk_stock_daily 同一个接口
         ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_split,hk_dividend,hk_spinoff,hk_allotment,hk_trade_calendar'],
+
+    'hk_stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
+        ['hk_stock_conv_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', ''],
 
     'hk_equity_change':  # hk/company/equity-change：只能逐股(实测)；startDate/endDate 按变动日期(不是公告日)，两端包含，跨度 ≤10 年(文档)
         ['hk_equity_change', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '', 'hk_split'],
@@ -2476,4 +2485,6 @@ SHARADAR_API_MAP = {
          ['us_equity_change', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_basic,us_split']],
     'us_stock_adj_factor':  # 自算(自保)：真实原始价 + ABC 三张事件表；事件日各一行
         ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff'],
+    'us_stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
+        ['us_stock_conv_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', ''],
 }

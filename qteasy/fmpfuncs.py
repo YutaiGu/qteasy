@@ -702,6 +702,12 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
     return res
 
 
+def us_fund_conv_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """美股 ETF 转换因子：自算，只读本地表，见 utilfuncs.conv_factor"""
+    from qteasy.utilfuncs import conv_factor
+    return conv_factor(ts_code, 'us_fund', start, end)
+
+
 def us_fund_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     return us_stock_adj_factor(ts_code, start, end, 'us_fund_daily', 'us_fund_split', 'us_fund_dividend', None)
 

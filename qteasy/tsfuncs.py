@@ -1336,6 +1336,12 @@ def _prev_day_or_start(start: str) -> str:
         return start
 
 
+def stock_conv_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """A 股转换因子：自算，只读本地表，见 utilfuncs.conv_factor"""
+    from qteasy.utilfuncs import conv_factor
+    return conv_factor(ts_code, 'cn', start, end)
+
+
 def adj_factors(ts_code=None,
                 trade_date=None,
                 start=None,

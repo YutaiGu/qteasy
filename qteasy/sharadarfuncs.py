@@ -643,6 +643,12 @@ def us_equity_change_latest(start: str = None, end: str = None) -> pd.DataFrame:
     return pd.concat(res, ignore_index=True) if res else pd.DataFrame()
 
 
+def us_stock_conv_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """美股转换因子：自算，只读本地表，见 utilfuncs.conv_factor"""
+    from qteasy.utilfuncs import conv_factor
+    return conv_factor(ts_code, 'us', start, end)
+
+
 def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
     """美股除权比率(与 hk_stock_adj_factor 同一张表的形式)：只有事件日有行，adj_ratio = 当天 ÷ 前一天的复权倍数，
     复权因子 = 比率从任一起点往后累乘。没有基准日，所以不必从上市第一天算起，更早的事件以后补上也不改已有的行。

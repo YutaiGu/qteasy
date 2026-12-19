@@ -2853,62 +2853,100 @@ def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
 
 def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarray:
     """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 本地表里 D 之后的全部事件；D 为空给 NaN。
-    每股数据、股数在原始值和最新值之间换算的唯一底层工具，只用本地 A(拆合股)、E(配股)表。
+    每股数据、股数在原始值和最新值之间换算的唯一底层工具，查转换因子表(CONV_TABLES，conv_factor 写)。
     market：'cn'、'us'、'hk'、'us_fund'(美股基金，只有 A 表)。
     events：'A' 只算拆合股(源只按拆股调整，如 Sharadar)；'AE' 再算配股(按会计准则重算的每股数据，如财报 EPS)。
 
-    F(D, T] = 除权日在 (D, T] 内的 events 比率之积；除权日 = D 的算已含在原始值里
-      A 比率 = numerator / denominator
-      E 比率 = P(1+r) / (P + r·S)：P 除权日前最后一个原始收盘价，r 每股配几股，S 配股价；S ≥ P 没有白送部分，取 1
+    F(D, T] = 除权日在 (D, T] 内的 events 比率之积 = C(T) / C(D)；除权日 = D 的算已含在原始值里
+      C(t) = 除权日 ≤ t 的比率连乘(转换因子表的 ratio_a / ratio_e)，第一个事件之前为 1
+      表里算不出的比率(NaN)：区间跨过它的 F 为 NaN，不跨的照常
     原始 = 当天的值(财报为披露日 D 公布的值)
     最新(T) = 原始 ÷ F(D, T]；股数 × F
     源给的是最新值时入库：原始 = 最新 × F(D, 拉数日]；股数 ÷ F
     """
     if events not in ('A', 'AE'):
         raise ValueError(f"events 只能是 'A' 或 'AE'：{events}")
-    codes, dates = list(codes), pd.to_datetime(pd.Series(list(dates)))
-    rows = _split_events(sorted(set(codes)), market, events == 'AE')
-    if until is not None:
-        rows = rows[rows['ex_date'] <= pd.Timestamp(until)]
-    by_code = dict(list(rows.groupby('ts_code')))
-    out = []
-    for code, d in zip(codes, dates):
-        g = by_code.get(code)
-        out.append(np.nan if pd.isna(d) else 1.0 if g is None else g.loc[g['ex_date'] > d, 'ratio'].prod())
-    return np.array(out, dtype='float64')
-
-
-def _split_events(codes: list, market: str, allotment: bool) -> pd.DataFrame:
-    """这些代码的本地 A 事件(allotment 时加 E) → ts_code、ex_date、ratio；按证券读(read_security_data)，旧代码、前主人由 basic 定"""
-    from qteasy import QT_DATA_SOURCE
-    split, allot, daily = {   # 市场: (A 表, E 表, 原始价日线)
-        'cn': ('split', 'allotment', 'stock_daily'),
-        'us': ('us_split', 'us_allotment', 'us_stock_daily'),
-        'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
-        'us_fund': ('us_fund_split', None, 'us_fund_daily'),   # 基金没有配股
-    }[market]
-    if allotment and allot is None:
+    if events == 'AE' and FACTOR_TABLES[market][1] is None:
         raise ValueError(f"later_factor: {market} 没有配股表，只能用 events='A'")
-    shares = list(codes)
-    parts = []
-    a = QT_DATA_SOURCE.read_security_data(split, shares=shares, primary_key_in_index=False, relabel=True)
-    if not a.empty:
-        parts.append(pd.DataFrame({'ts_code': a['ts_code'], 'ex_date': pd.to_datetime(a['ex_date']),
-                                   'ratio': a['numerator'].astype(float) / a['denominator'].astype(float)}))
-    e = QT_DATA_SOURCE.read_security_data(allot, shares=shares, primary_key_in_index=False, relabel=True) \
-        if allotment else pd.DataFrame()
-    e = e[e['ts_code'].isin(codes)] if not e.empty else e
-    for code, g in e.groupby('ts_code') if not e.empty else []:
-        g = g.assign(ex_date=pd.to_datetime(g['ex_date'])).sort_values('ex_date')
+    from qteasy import QT_DATA_SOURCE
+    codes, dates = pd.Series(list(codes), dtype=object), pd.to_datetime(pd.Series(list(dates)))
+    out = np.ones(len(codes))
+    table = QT_DATA_SOURCE.read_security_data(CONV_TABLES[market], shares=sorted(set(codes.dropna())),
+                                              primary_key_in_index=False, relabel=True)
+    if not table.empty:
+        table = table.assign(ex_date=pd.to_datetime(table['ex_date'])).sort_values('ex_date', kind='stable')
+        upper = None if until is None else np.datetime64(pd.Timestamp(until))
+        at_code = codes.groupby(codes).indices
+        for code, g in table.groupby('ts_code'):
+            rows = at_code.get(code)
+            if rows is None:
+                continue
+            days = g['ex_date'].to_numpy()
+            ratio = g['ratio_a'].to_numpy(dtype='float64')
+            if events == 'AE':
+                ratio = ratio * g['ratio_e'].to_numpy(dtype='float64')
+            bad = np.isnan(ratio)
+            level = np.append(1.0, np.cumprod(np.where(bad, 1.0, ratio)))   # C，算不出的比率另数
+            gaps = np.append(0, np.cumsum(bad))
+            stop = len(days) if upper is None else np.searchsorted(days, upper, side='right')
+            begin = np.minimum(np.searchsorted(days, dates.values[rows], side='right'), stop)   # D 在 until 之后：区间为空，F = 1
+            out[rows] = np.where(gaps[begin] == gaps[stop], level[stop] / level[begin], np.nan)
+    out[dates.isna().to_numpy()] = np.nan
+    return out
+
+
+FACTOR_TABLES = {   # 市场: (A 表, E 表, 原始价日线)
+    'cn': ('split', 'allotment', 'stock_daily'),
+    'us': ('us_split', 'us_allotment', 'us_stock_daily'),
+    'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily'),
+    'us_fund': ('us_fund_split', None, 'us_fund_daily'),   # 基金没有配股
+}
+CONV_TABLES = {'cn': 'stock_conv_factor', 'us': 'us_stock_conv_factor', 'hk': 'hk_stock_conv_factor',
+               'us_fund': 'us_fund_conv_factor'}
+
+
+def conv_factor(ts_code: str, market: str, start: str = None, end: str = None) -> pd.DataFrame:
+    """转换因子表(CONV_TABLES)一只证券的行：每个除权日一行，当天的 A、E 比率。
+    [start, end] 里有拆合股或配股才算(日更时绝大多数证券没有，返回空)；有就按这只证券的全部事件从头算，所有行一起写：
+    事件改了、补了都按当前事件表重算，不递推。按证券读(read_security_data)，每行的代码照事件表存的。
+      A 比率 = numerator / denominator
+      E 比率 = P(1+r) / (P + r·S)：P 除权日前最后一个原始收盘价，r 每股配几股，S 配股价；S ≥ P 没有白送部分，取 1
+    算不出的比率(没有价格、字段为空)为 NaN，不当作 1。
+    """
+    if ts_code is None:
+        return pd.DataFrame()
+    from qteasy import QT_DATA_SOURCE
+    split, allot, daily = FACTOR_TABLES[market]
+    tables = [t for t in (split, allot) if t is not None]
+    if all(QT_DATA_SOURCE.read_security_data(t, shares=ts_code, start=start, end=end).empty for t in tables):
+        return pd.DataFrame()
+    a = QT_DATA_SOURCE.read_security_data(split, shares=ts_code, primary_key_in_index=False)
+    a = pd.DataFrame({'ts_code': a['ts_code'], 'ex_date': pd.to_datetime(a['ex_date']),
+                      'ratio_a': a['numerator'].astype(float) / a['denominator'].astype(float)}) if not a.empty \
+        else _empty_events('ratio_a')
+    e = QT_DATA_SOURCE.read_security_data(allot, shares=ts_code, primary_key_in_index=False) if allot else pd.DataFrame()
+    if not e.empty:
+        e = e.assign(ex_date=pd.to_datetime(e['ex_date'])).sort_values('ex_date')
         # 停牌可能很长，P 取除权日前最后一个收盘价，不设回看窗口
-        bars = QT_DATA_SOURCE.read_security_data(daily, shares=code, start='19000101',
-                                                 end=g['ex_date'].max().strftime('%Y%m%d'), primary_key_in_index=False)
-        bars = bars.assign(trade_date=pd.to_datetime(bars['trade_date'])).sort_values('trade_date')
-        p = pd.merge_asof(g[['ex_date']], bars[['trade_date', 'close']], left_on='ex_date', right_on='trade_date',
-                          allow_exact_matches=False)['close'].astype(float).to_numpy()
-        r, s = g['ratio'].astype(float).to_numpy(), g['price'].astype(float).to_numpy()
-        parts.append(pd.DataFrame({'ts_code': code, 'ex_date': g['ex_date'].to_numpy(),
-                                   'ratio': np.maximum(p * (1 + r) / (p + r * s), 1)}))
-    if not parts:
-        return pd.DataFrame({'ts_code': pd.Series(dtype='object'), 'ex_date': pd.to_datetime([]), 'ratio': []})
-    return pd.concat(parts, ignore_index=True)
+        bars = QT_DATA_SOURCE.read_security_data(daily, shares=ts_code, start='19000101',
+                                                 end=e['ex_date'].max().strftime('%Y%m%d'), primary_key_in_index=False)
+        if bars.empty:
+            p = np.full(len(e), np.nan)
+        else:
+            bars = bars.assign(trade_date=pd.to_datetime(bars['trade_date'])).sort_values('trade_date')
+            p = pd.merge_asof(e[['ex_date']], bars[['trade_date', 'close']], left_on='ex_date', right_on='trade_date',
+                              allow_exact_matches=False)['close'].astype(float).to_numpy()
+        r, s = e['ratio'].astype(float).to_numpy(), e['price'].astype(float).to_numpy()
+        e = pd.DataFrame({'ts_code': e['ts_code'].to_numpy(), 'ex_date': e['ex_date'].to_numpy(),
+                          'ratio_e': np.maximum(p * (1 + r) / (p + r * s), 1)})
+    else:
+        e = _empty_events('ratio_e')
+    res = a.merge(e, on=['ts_code', 'ex_date'], how='outer', indicator=True)
+    res['ratio_a'] = res['ratio_a'].astype(float).where(res['_merge'] != 'right_only', 1.0)   # 当天没有这类事件为 1
+    res['ratio_e'] = res['ratio_e'].astype(float).where(res['_merge'] != 'left_only', 1.0)
+    return res[['ts_code', 'ex_date', 'ratio_a', 'ratio_e']]
+
+
+def _empty_events(ratio: str) -> pd.DataFrame:
+    return pd.DataFrame({'ts_code': pd.Series(dtype=object), 'ex_date': pd.Series(dtype='datetime64[ns]'),
+                         ratio: pd.Series(dtype='float64')})

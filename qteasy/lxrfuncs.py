@@ -10,6 +10,7 @@
 # ======================================
 
 import os
+import time
 import warnings
 
 import requests
@@ -26,8 +27,14 @@ EXTRA_RETRY_API = [
 
 ]
 
+NO_RETRY_API = [   # 出错不整个函数重跑，直接报错由人决定：重跑会再调有永久次数额度的接口
+    'hk_stock_basic',   # hk/index/constituents
+]
+
 _LXR_BASE = 'https://open.lixinger.com/api'
 _HK_TZ = 'Asia/Hong_Kong'   # 港股表的时区：时间按表所属市场换算，不按数据源
+# 撞限(HTTP 429：一个 token 2 秒内最多 36 次)后依次等待这些秒数再重试同一请求，等完仍撞限则报错
+_RATE_LIMIT_WAITS = (2, 5, 10)
 
 
 # lxrfuncs interface function, call this function to extract data
@@ -39,6 +46,8 @@ def acquire_data(api_name, **kwargs):
 
     if api_name in EXTRA_RETRY_API:
         data_download_retry_count += 3
+    if api_name in NO_RETRY_API:
+        return globals()[api_name](**kwargs)
 
     retry_decorator = retry(
             exception_to_check=ERRORS_TO_CHECK_ON_RETRY,
@@ -69,9 +78,14 @@ class LxrServerError(RuntimeError):
 def _lxr_post(path: str, **body) -> list:
     """向理杏仁 API 发起单次 POST 请求，返回 data list。调用方一律经 guard 调用。
     理杏仁按请求次数计额度，一次请求可带多个代码。报错不带 token。
+    限流识别：HTTP 429 依次等待 _RATE_LIMIT_WAITS 后重试同一请求，等完仍撞限则报错。
     """
-    with requests.post(f'{_LXR_BASE}/{path}', json={'token': _get_token(), **body}, timeout=60) as resp:
-        payload = resp.json() if resp.ok else None
+    for wait in (*_RATE_LIMIT_WAITS, None):
+        with requests.post(f'{_LXR_BASE}/{path}', json={'token': _get_token(), **body}, timeout=60) as resp:
+            payload = resp.json() if resp.ok else None
+        if resp.status_code != 429 or wait is None:
+            break
+        time.sleep(wait)
     if payload is None or payload.get('code') != 1:
         error = LxrServerError if resp.status_code >= 500 else RuntimeError
         raise error(f'lixingren {path} failed: HTTP {resp.status_code}, '
@@ -256,6 +270,12 @@ def _factor_rows(raw: pd.DataFrame, days) -> list:
         given = [i for i in range(p, q + 1) if pd.notna(factor[i])]
         res.append((day, p, given[0] if given else None))
     return res
+
+
+def hk_stock_conv_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """港股转换因子：自算，只读本地表，见 utilfuncs.conv_factor"""
+    from qteasy.utilfuncs import conv_factor
+    return conv_factor(ts_code, 'hk', start, end)
 
 
 def hk_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
