@@ -412,12 +412,21 @@ def _rotate_if_free(source, dest):
 
 
 debug_handler.rotator = _rotate_if_free
-error_handler = logging.StreamHandler()
+
+
+class _ToProgramLog(logging.Handler):
+    """qteasy.log 记全部；WARNING 以上再交给程序自己的日志(入口 tools.logging.setup 配在根 logger 上)，没配就打到 stderr"""
+
+    def emit(self, record):
+        for handler in logging.getLogger().handlers or [logging.lastResort]:
+            if record.levelno >= handler.level:
+                handler.handle(record)
+
+
+error_handler = _ToProgramLog(logging.WARNING)
 debug_handler.setLevel(logging.DEBUG)
-error_handler.setLevel(logging.ERROR)
 formatter = logging.Formatter('[%(asctime)s]:%(levelname)s - %(module)s -: %(message)s')
 debug_handler.setFormatter(formatter)
-error_handler.setFormatter(formatter)
 # 创建两个logger，一个是正常运行(回测、优化等）的logger，另一个是实盘运行logger
 logger_core = logging.getLogger('core')
 logger_core.addHandler(debug_handler)
