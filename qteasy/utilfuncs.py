@@ -2852,7 +2852,8 @@ def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
     return pd.Series(found.reindex(np.arange(len(rows))).values, index=rows.index, dtype='datetime64[ns]')
 
 def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarray:
-    """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 本地表里 D 之后的全部事件；D 为空给 NaN。
+    """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 市场当地的今天(数据源常有未来除权日的脏数据，
+    今天之后的事件不算：入库时今天 = 拉数日，读时 = 读的那天)；D 为空给 NaN。
     每股数据、股数在原始值和最新值之间换算的唯一底层工具，查转换因子表(CONV_TABLES，conv_factor 写)。
     market：'cn'、'us'、'hk'、'us_fund'(美股基金，只有 A 表)。
     events：'A' 只算拆合股(源只按拆股调整，如 Sharadar)；'AE' 再算配股(按会计准则重算的每股数据，如财报 EPS)。
@@ -2875,7 +2876,8 @@ def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarr
                                               primary_key_in_index=False, relabel=True)
     if not table.empty:
         table = table.assign(ex_date=pd.to_datetime(table['ex_date'])).sort_values('ex_date', kind='stable')
-        upper = None if until is None else np.datetime64(pd.Timestamp(until))
+        until = pd.Timestamp.now(tz=MARKET_TZ[market]).strftime('%Y-%m-%d') if until is None else until
+        upper = np.datetime64(pd.Timestamp(until))
         at_code = codes.groupby(codes).indices
         for code, g in table.groupby('ts_code'):
             rows = at_code.get(code)
@@ -2895,38 +2897,42 @@ def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarr
     return out
 
 
-FACTOR_TABLES = {   # 市场: (A 表, E 表, 原始价日线, 基本信息表(取上市日))
-    'cn': ('split', 'allotment', 'stock_daily', 'stock_basic'),
-    'us': ('us_split', 'us_allotment', 'us_stock_daily', 'us_stock_basic'),
-    'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily', 'hk_stock_basic'),
-    'us_fund': ('us_fund_split', None, 'us_fund_daily', None),   # 基金没有配股；us_fund_basic 没有上市日
+FACTOR_TABLES = {   # 市场: (A 表, E 表, 原始价日线, (基本信息表, 上市日列))
+    'cn': ('split', 'allotment', 'stock_daily', ('stock_basic', 'list_date')),
+    'us': ('us_split', 'us_allotment', 'us_stock_daily', ('us_stock_basic', 'list_date')),
+    'hk': ('hk_split', 'hk_allotment', 'hk_stock_daily', ('hk_stock_basic', 'list_date')),
+    'us_fund': ('us_fund_split', None, 'us_fund_daily', ('us_fund_basic', 'found_date')),   # 基金没有配股；没有上市日，用成立日
 }
 CONV_TABLES = {'cn': 'stock_conv_factor', 'us': 'us_stock_conv_factor', 'hk': 'hk_stock_conv_factor',
                'us_fund': 'us_fund_conv_factor'}
+MARKET_TZ = {'cn': 'Asia/Shanghai', 'us': 'America/New_York', 'hk': 'Asia/Hong_Kong',
+             'us_fund': 'America/New_York'}   # later_factor 的"今天"按市场当地
 
 
 def conv_factor(ts_code: str, market: str, start: str = None, end: str = None) -> pd.DataFrame:
     """转换因子表(CONV_TABLES)一只证券的行：每个除权日一行，当天的 A、E 比率。
-    日更：[start, end] 里有拆合股或配股才算(绝大多数证券没有，返回空)；声明全量(api_guard.is_full)不看窗口，都算
+    日更：[start, end] 里有拆合股或配股才算(绝大多数证券没有，返回空)；写入用覆盖(merge_type='replace')：
+    窗口里的事件被删光时返回空，转换因子表窗口里的行随之删掉；声明全量(api_guard.is_full)不看窗口，都算
     (全量起点之前的事件也要进表，只有这类事件的证券按窗口会被跳过、却打上全量标记)。算就按这只证券的全部事件从头算，所有行一起写：
     事件改了、补了都按当前事件表重算，不递推。按证券读(read_security_data)，每行的代码照事件表存的。
       A 比率 = numerator / denominator
       E 比率 = P(1+r) / (P + r·S)：P 除权日前最后一个原始收盘价，r 每股配几股，S 配股价；S ≥ P 没有白送部分，取 1
-    算不出的比率(没有价格、字段为空)为 NaN，不当作 1。上市日及之前的事件不算(同 us_stock_adj_factor)。
+    算不出的比率(没有价格、字段为空)为 NaN，不当作 1。上市日(基金为成立日)及之前的事件不算(同 us_stock_adj_factor)。
     """
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE, api_guard
-    split, allot, daily, basic = FACTOR_TABLES[market]
+    split, allot, daily, (basic, born) = FACTOR_TABLES[market]
     tables = [t for t in (split, allot) if t is not None]
     if not api_guard.is_full() and \
             all(QT_DATA_SOURCE.read_security_data(t, shares=ts_code, start=start, end=end).empty for t in tables):
         return pd.DataFrame()
-    listed = pd.Timestamp.min
-    if basic:   # 同 us_stock_adj_factor：基本信息表现在的行的上市日；空的不筛
-        b = QT_DATA_SOURCE.read_security_data(basic, shares=ts_code, primary_key_in_index=False)
-        d = pd.to_datetime(b.loc[b['end_date'].isna(), 'list_date']).max() if not b.empty else pd.NaT
-        listed = listed if pd.isna(d) else d
+    listed = pd.Timestamp.min   # 同 us_stock_adj_factor：基本信息表现在的行的上市日(基金为成立日)；空的不筛
+    b = QT_DATA_SOURCE.read_security_data(basic, shares=ts_code, primary_key_in_index=False)
+    if 'end_date' in b:   # 多行基本信息表：只要现在的行
+        b = b[b['end_date'].isna()]
+    d = pd.to_datetime(b[born]).max() if not b.empty else pd.NaT
+    listed = listed if pd.isna(d) else d
 
     def listed_only(df):   # 上市日及之前的事件不算：上市前的股份转换，或代码被别的证券用过时留下的
         return df[pd.to_datetime(df['ex_date']) > listed] if not df.empty else df

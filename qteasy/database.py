@@ -2009,6 +2009,19 @@ class DataSource:
 
         return rows_affected
 
+    def delete_table_rows(self, table, keys: pd.DataFrame) -> int:
+        """ 按主键删除数据表里的行(覆盖写入用)。keys 的列是表的全部主键列，一行一条。只支持 db 数据源。"""
+        if keys.empty:
+            return 0
+        if self.source_type != 'db':
+            raise RuntimeError('delete_table_rows only works for db data source')
+        _, _, primary_key, _ = get_built_in_table_schema(table)
+        where = ' AND '.join(f'`{k}` = %s' for k in primary_key)
+        rows = tuple(keys[primary_key].astype(object).itertuples(index=False, name=None))
+        rows_affected = self._db_execute_many(f'DELETE FROM `{table}` WHERE {where}', rows)
+        self._cache_update(table)   # 删完了：缓存作废
+        return rows_affected
+
     def backup(self, folder, tables=None):
         """ 用 mysqldump 导出为 .sql.gz，放到 folder 下。只支持 db 数据源。返回生成的文件路径列表。
 

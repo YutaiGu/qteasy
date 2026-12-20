@@ -642,6 +642,41 @@ def get_data_overview(data_source=None, tables=None, include_sys_tables=False) -
     return get_table_overview(data_source=data_source, tables=tables, include_sys_tables=include_sys_tables)
 
 
+def _replace_universe(data_source, table, channel) -> set:
+    """覆盖写入的全市场任务能删的代码：基本信息表现在的、在池的代码(单行表是全部代码)。各全市场下载函数返回的代码都包含它
+    (Sharadar、FMP 日历就只留这些，tushare、akshare 是全部)，删的不会超出数据源这次给的范围。"""
+    from .data_channels import get_table_fetch_spec
+    basic = data_source._security_basic(table) or next(
+        (s.arg_rng for s in get_table_fetch_spec(channel, table) if s.fill_arg_type == 'table_index'), None)
+    if basic is None:
+        raise ValueError(f'<{table}> merge_type="replace" needs a basic table to bound the codes of whole-market tasks')
+    rows = data_source.read_table_data(basic, primary_key_in_index=False)
+    if 'cur_code' in rows:   # 多行基本信息表：只要现在的、在池的行
+        rows = rows[rows['end_date'].isna() & (rows['in_pool'] == 'Y')]
+    return set(rows['ts_code'])
+
+
+def _delete_stale_rows(data_source, table, spec, kwargs, data, universe) -> int:
+    """覆盖写入：这个任务的范围里，库里有、这次没下载到的行删掉。范围 = 代码(逐股任务是这一只，全市场任务是 universe)
+    × 日期主键在 [start, end] 内。前提：下载函数返回这个范围里数据源的全部行，接口出错报错、不返回空。"""
+    from .datatables import get_built_in_table_schema
+    _, _, primary_key, _ = get_built_in_table_schema(table)
+    code, date = primary_key
+    codes = [kwargs[spec.fill_arg_name]] if spec.fill_arg_type == 'table_index' else None
+    local = data_source.read_table_data(table, shares=codes, start=kwargs.get('start'), end=kwargs.get('end'),
+                                        primary_key_in_index=False)
+    if local.empty:
+        return 0
+    if codes is None:
+        local = local[local[code].isin(universe)]
+    key = lambda df: pd.MultiIndex.from_arrays([df[code].astype(str), pd.to_datetime(df[date]).dt.normalize()])
+    stale = local if data.empty else local[~key(local).isin(key(data))]
+    if not stale.empty:
+        warn(f'<{table}> {len(stale)} row(s) no longer at the source, deleted: '
+                      f'{list(zip(stale[code], pd.to_datetime(stale[date]).dt.strftime("%Y-%m-%d")))[:10]}')
+    return data_source.delete_table_rows(table, stale[primary_key])
+
+
 def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, freqs=None, asset_types=None,
                        refresh_trade_calendar=False, refill_dependent_tables=True,
                        symbols=None, start_date=None, end_date=None, list_arg_filter=None, reversed_par_seq=False,
@@ -716,6 +751,9 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
         数据写入数据源时的合并方式，支持以下选项：
         - 'update'  : 更新数据，如果数据已存在，则更新数据
         - 'ignore'  : 忽略数据，如果数据已存在，则丢弃下载的数据
+        - 'patch'   : 同 update，下载值为空的不覆盖本地
+        - 'replace' : 同 update，另外每个下载任务的范围(代码 × [start, end])里库里有、这次没下载到的行删掉，
+                      库里这段就和数据源一样(数据源删掉或挪了日子的事件)。见 _delete_stale_rows
     log: Bool, Default False
         是否记录数据下载日志
     raise_on_error: Bool, Default True
@@ -844,6 +882,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
 
     table_filled = 0
     total_rows_written = 0
+    write_type = 'update' if merge_type == 'replace' else merge_type   # replace 的删除在下面逐任务做，写入同 update
 
     for table in download_table_list:
         # 依赖表和交易日历是基础数据，总是全量更新，不受symbols限制
@@ -876,6 +915,9 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                 print(f'<{table}> can\'t be fetched from channel:{channel}!')
                 break
 
+            universe = _replace_universe(data_source, table, channel) \
+                if merge_type == 'replace' and spec.fill_arg_type != 'table_index' else None
+
             # 2.2, 批量下载数据
             completed = 0
             total = len(arg_list)
@@ -898,6 +940,8 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                         completed += 1
                         kwargs = tuple(res['kwargs'].values())
                         data = res['data'].dropna(axis=1, how='all')  # 删除全为空的列以便满足未来concat函数的要求，避免FutureWarning
+                        if merge_type == 'replace':
+                            _delete_stale_rows(data_source, table, spec, res['kwargs'], data, universe)
                         if not data.empty:
                             df_concat_list.append(data)
                         if (completed % chunk_size == 0) and (len(df_concat_list) > 0):
@@ -905,7 +949,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                             rows_affected = data_source.update_table_data(
                                     table=table,
                                     df=pd.concat(df_concat_list, copy=False, ignore_index=True),
-                                    merge_type=merge_type,
+                                    merge_type=write_type,
                             )
                             df_concat_list = []
                             total_written += rows_affected
@@ -928,7 +972,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
                         rows_affected = data_source.update_table_data(
                                 table=table,
                                 df=pd.concat(df_concat_list, copy=False, ignore_index=True),
-                                merge_type=merge_type,
+                                merge_type=write_type,
                         )
                         total_written += rows_affected
 
