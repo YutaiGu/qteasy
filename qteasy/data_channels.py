@@ -755,11 +755,15 @@ def fetch_batched_table_data(
         max_workers = _hist_dnld_thread_pool_max_workers(process_count)
         with ThreadPoolExecutor(max_workers=max_workers) as worker:
             futures = {worker.submit(fetch, kw): kw for kw in arg_list}
-            for f in as_completed(futures):
-                kwargs = futures[f]
-                if logger is not None:
-                    logger.info(f'[{table}:{kwargs}] {len(f.result())} rows downloaded')
-                yield {'kwargs': kwargs, 'data': f.result()}
+            try:
+                for f in as_completed(futures):
+                    kwargs = futures[f]
+                    if logger is not None:
+                        logger.info(f'[{table}:{kwargs}] {len(f.result())} rows downloaded')
+                    yield {'kwargs': kwargs, 'data': f.result()}
+            except BaseException:   # 一个任务失败(或调用方中断)：排队的任务取消，只等在跑的，错误马上报出；否则 with 退出要等全部任务跑完
+                worker.shutdown(wait=False, cancel_futures=True)
+                raise
 
 
 def fetch_real_time_klines(
