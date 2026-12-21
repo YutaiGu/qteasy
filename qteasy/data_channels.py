@@ -2433,8 +2433,8 @@ LIXINGREN_API_MAP = {
     'hk_allotment':  # hk/company/allotment：只能逐股(文档+实测)；startDate/endDate 按公告日期、两端包含(实测)，跨度 ≤10 年(文档；实测 4018 天起 403)
         ['hk_allotment', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_stock_adj_factor':  # [已审 20261020] 与 hk_stock_daily 同一个接口
-        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600', 'hk_split,hk_dividend,hk_spinoff,hk_allotment,hk_trade_calendar'],
+    'hk_stock_adj_factor':  # 自算(自保)：只读本地日线 + ABCE 四张事件表 + 汇率，不调接口；只写 [start, end]，事件从 start 前最后一个有价格的日子之后读起
+        ['hk_stock_adj_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', '', 'hk_stock_daily,hk_split,hk_dividend,hk_spinoff,hk_allotment,fx_daily'],
 
     'hk_stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
         ['hk_stock_conv_factor', 'ts_code', 'table_index', 'hk_stock_basic', '', 'C', ''],

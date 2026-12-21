@@ -1144,6 +1144,7 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(20)', 'date', 'double', 'varchar(6)', 'date', 'date', 'date', 'double'],
          'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日', '股权登记日', '派息日',
                         '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 每股分红 ÷ F；源给原始值为空)'],
+         'kinds':      {'cash_div_tax': ('per_share', 1)},
          'prime_keys': [0, 1]},
 
     'us_equity_change':  # 股本变动：一天一类变动一行；每日股本 = 不晚于当天的最新一行的 total_share
@@ -1152,6 +1153,7 @@ TABLE_SCHEMA = {
          'remarks':    ['股票代码', '变动日期', '变动类型(拆合股/回购注销/增发/激励/转股/校准/其他；校准 = 数据源只给总股本，变动股数是期间净额)',
                         '这一类变动的股数(增为正，减为负；没有上一行时为空)', '当天全部变动之后的总股本(与总市值同口径：多类股合计、ADR 按 ADS 份数)',
                         '拆股因子(源给拆股调整后的股数时入库除回用的 F：校准行接口原值 = 总股本 × F；源给原始值为空)'],
+         'kinds':      {'change_shares': ('share', 1), 'total_share': ('share', 1)},
          'prime_keys': [0, 1, 2]},
 
     'us_split':  # 拆股/合股：numerator:denominator = 拆后:拆前股数，合股时分子小于分母
@@ -1165,18 +1167,21 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date', 'double'],
          'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日',
                         '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 股数、价值 ÷ F；源给原始值为空)'],
+         'kinds':      {'ratio': ('per_share_qty', 1), 'value': ('per_share', 1)},
          'prime_keys': [0, 1, 2]},
 
     'us_allotment':  # 供股(配股)：低于市价向老股东配售新股；复权乘 前收 ÷ 理论除权价，理论除权价 = (前收 + ratio × price) ÷ (1 + ratio)
         {'columns':    ['ts_code', 'ex_date', 'ratio', 'price', 'currency', 'ann_date', 'shares'],
          'dtypes':     ['varchar(20)', 'date', 'double', 'double', 'varchar(6)', 'date', 'double'],
          'remarks':    ['股票代码', '除权日', '每股配售新股数', '配股价', '币种', '公告日', '配售总股数'],
+         'kinds':      {'price': ('per_share', 1), 'shares': ('share', 1)},
          'prime_keys': [0, 1]},
 
     'hk_spinoff':  # 列同 us_spinoff；理杏仁只在公告文字里写子公司，代码不知道，不进主键
         {'columns':    ['ts_code', 'ex_date', 'spin_code', 'ratio', 'value', 'currency', 'ann_date'],
          'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'double', 'double', 'varchar(6)', 'date'],
          'remarks':    ['股票代码', '除权日', '子公司代码', '每股配发子公司股数', '每股分出价值', '币种', '公告日'],
+         'kinds':      {'ratio': ('per_share_qty', 1), 'value': ('per_share', 1)},
          'prime_keys': [0, 1]},
 
     'hk_equity_change':  # 与 us_equity_change 相同，多一列 H 股股本
@@ -1184,6 +1189,7 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(20)', 'date', 'varchar(10)', 'double', 'double', 'double'],
          'remarks':    ['股票代码', '变动日期', '变动类型(同 us_equity_change)', '这一类变动的股数(增为正，减为负；没有上一行时为空)',
                         '当天全部变动之后的总股本', '当天全部变动之后的 H 股股本'],
+         'kinds':      {'change_shares': ('share', 1), 'total_share': ('share', 1), 'h_share': ('share', 1)},
          'prime_keys': [0, 1, 2]},
 
     'dividend':  # 与 us_dividend 相同，多 tushare 的四列
@@ -1193,6 +1199,7 @@ TABLE_SCHEMA = {
                         'double', 'date', 'date', 'double'],
          'remarks':    ['股票代码', '除权除息日', '每股分红（税前，同日多笔合计）', '币种', '公告日(实施公告日)', '股权登记日', '派息日',
                         '每股分红（税后，同日多笔合计）', '预案公告日', '基准日', '基准股本（股）'],
+         'kinds':      {'cash_div_tax': ('per_share', 1), 'cash_div': ('per_share', 1), 'base_share': ('share', 1)},
          'prime_keys': [0, 1]},
 
     'split':  # 与 us_split 相同，多 tushare 的四列
@@ -1202,6 +1209,7 @@ TABLE_SCHEMA = {
                         'date', 'date', 'date', 'double'],
          'remarks':    ['股票代码', '除权日', '拆后股数', '拆前股数', '公告日(实施公告日)',
                         '红股上市日', '预案公告日', '基准日', '基准股本（股）'],
+         'kinds':      {'base_share': ('share', 1)},
          'prime_keys': [0, 1]},
 
     'hk_income':  # 港股：us_income 的列(理杏仁能对上的科目填进去) + 理杏仁 ps.* 其余科目(列名 ps_代码)
@@ -1351,6 +1359,7 @@ TABLE_SCHEMA = {
                         'double', 'float', 'float', 'float', 'float', 'float'],
          'remarks':    ['股票代码', '交易日期', '换手率', '流通股本', '流通市值', '总市值',
                         '企业价值(总市值 + 债务 − 现金)', '市盈率(TTM)', '市净率', '市销率(TTM)', 'EV/EBIT', 'EV/EBITDA'],
+         'kinds':      {'free_share': ('share', 1), 'free_mv': ('money', 1), 'total_mv': ('money', 1), 'ev': ('money', 1)},
          'prime_keys': [0, 1]},
 
     'hk_indicators':  # 港股每日估值指标(理杏仁 fundamental/<fs_type>)：行情列在日线表里，不重复存；列名对齐 A 股 stock_indicator
@@ -1360,6 +1369,7 @@ TABLE_SCHEMA = {
                         'double', 'double', 'double', 'double', 'double'],
          'remarks':    ['股票代码', '交易日期', '换手率(小数)', 'PE-TTM', 'PB', 'PS-TTM', 'PCF-TTM', '股息率(小数)',
                         '总市值(港元)', 'H 股市值', '港股通持仓股数', '港股通持仓金额', '港股通净买入金额'],
+         'kinds':      {'total_mv': ('money', 1), 'h_mv': ('money', 1), 'sc_hold': ('share', 1), 'sc_hold_mv': ('money', 1), 'sc_net_buy': ('money', 1)},
          'prime_keys': [0, 1]
          },
 
@@ -1520,6 +1530,7 @@ TABLE_SCHEMA = {
                         '市净率(总市值/净资产)', '市销率', '市销率(TTM)', '股息率(%)',
                         '股息率(TTM)(%)', '总股本(万股)', '流通股本(万股)', '自由流通股本(万)',
                         '总市值(万元)', '流通市值(万元)'],
+         'kinds':      {'close': ('per_share', 1), 'turnover_rate': ('pct', 1), 'turnover_rate_f': ('pct', 1), 'dv_ratio': ('pct', 1), 'dv_ttm': ('pct', 1), 'total_share': ('share', 10000), 'float_share': ('share', 10000), 'free_share': ('share', 10000), 'total_mv': ('money', 10000), 'circ_mv': ('money', 10000)},
          'prime_keys': [0, 1]
          },
 
@@ -2674,6 +2685,15 @@ def get_built_in_table_schema(table, *, with_remark=False, with_primary_keys=Tru
         return columns, dtypes
     if with_remark and with_primary_keys:
         return columns, dtypes, remarks, primary_keys, pk_dtypes
+
+
+def get_table_kinds(table: str) -> dict:
+    """表定义里的列种类 {列: (种类, 倍数)}：读取函数按它换单位、口径、币种，没写的列原样返回。倍数把库里的单位换成基本单位
+    (万股、万元 = 1e4)。种类：share 股数(最新口径 × F)；per_share 每股金额(÷ F，换币种)；per_share_qty 每股对应别家的股数
+    (÷ F，不换币种)；money 金额(换币种)；pct 百分比(÷ 100 成小数)。每股配几股新股(allotment.ratio)不写：拆股后分子分母一起变。"""
+    if table not in TABLE_MASTERS:
+        raise KeyError(f'invalid table name {table}')
+    return TABLE_SCHEMA[TABLE_MASTERS[table][TABLE_MASTER_COLUMNS.index('schema')]].get('kinds', {})
 
 
 def get_table_column_dtype(table: str, column: str) -> Optional[str]:

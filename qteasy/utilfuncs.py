@@ -2967,3 +2967,34 @@ def conv_factor(ts_code: str, market: str, start: str = None, end: str = None) -
 def _empty_events(ratio: str) -> pd.DataFrame:
     return pd.DataFrame({'ts_code': pd.Series(dtype=object), 'ex_date': pd.Series(dtype='datetime64[ns]'),
                          ratio: pd.Series(dtype='float64')})
+
+
+def to_currency(values, currency, dates, target: str) -> pd.Series:
+    """金额折成 target 币种：所有换汇都经这里，不在别处乘汇率。
+    汇率 = 各行 dates 当天(没有取之前最近一天) fx_daily 的收盘价，经美元交叉：{币种}USD ÷ {target}USD；同币种原样。
+    values、dates 等长；currency 为逐行的 Series 或一个字符串。币种为空、没有报价或早于报价起点的置空，不沿用原币。
+    fx_daily 是进程内缓存表(database.CACHED_TABLES)，读一次整表，之后在内存里筛。"""
+    from qteasy import QT_DATA_SOURCE as ds
+    values = pd.to_numeric(pd.Series(values), errors='coerce').astype('float64')
+    currency = pd.Series(currency, index=values.index) if isinstance(currency, str) else pd.Series(currency.values, index=values.index)
+    dates = pd.Series(pd.to_datetime(pd.Series(dates).values), index=values.index).dt.normalize()
+    out = values.where(currency == target)
+    foreign = set(currency.dropna()) - {target}
+    if not foreign:
+        return out
+    pairs = sorted(f'{c}USD' for c in foreign | {target} if c != 'USD')
+    fx = ds.read_table_data('fx_daily', shares=pairs, primary_key_in_index=False)
+    curves = {code[:-3]: g.assign(trade_date=pd.to_datetime(g['trade_date'])).set_index('trade_date')['close'].astype(float).sort_index()
+              for code, g in fx.groupby('ts_code')} if not fx.empty else {}
+
+    def usd(c, days):   # 每行 1 单位 c 值多少美元
+        if c == 'USD':
+            return np.ones(len(days))
+        curve = curves.get(c)
+        if curve is None or curve.empty:
+            return np.full(len(days), np.nan)
+        pos = curve.index.searchsorted(days, side='right') - 1
+        return np.where(pos >= 0, curve.to_numpy()[np.clip(pos, 0, None)], np.nan)
+    for c, idx in currency[currency.isin(foreign)].groupby(currency).groups.items():
+        out[idx] = values[idx] * usd(c, dates[idx]) / usd(target, dates[idx])
+    return out

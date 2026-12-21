@@ -17,7 +17,7 @@ import requests
 import pandas as pd
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime, prev_market_trade_day, keep_trade_days
+from qteasy.utilfuncs import retry, regulate_date_format, to_timezone_datetime, keep_trade_days
 from qteasy.api_guard import guard, cached_request
 from qteasy.datatables import get_built_in_table_schema
 
@@ -246,14 +246,6 @@ def _lxr_factor(ts_code: str, start: str, end: str) -> pd.DataFrame:
     return _frame(data, _HK_TZ, fields).sort_values('date').reset_index(drop=True)
 
 
-def _prev_day(start: str):
-    """start 的上一个港股交易日；早于交易日历的就从 start 起"""
-    try:
-        return prev_market_trade_day(start, 'XHKG').strftime('%Y-%m-%d') if start else None
-    except KeyError:
-        return start
-
-
 def _factor_rows(raw: pd.DataFrame, days) -> list:
     """每个除权日的比率在 _lxr_factor 结果里的哪一行 → [(除权日, 除权日所在行 p, 比率所在行 i 或 None)]。
     落在停牌日的，理杏仁记在停牌中或复牌那天，停牌期间每天还有一个等于价格变化的比率(2473 2024-12)：从除权日到第一个有成交的行，只取第一个比率。
@@ -279,41 +271,79 @@ def hk_stock_conv_factor(ts_code: str = None, start: str = None, end: str = None
 
 
 def hk_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
-    """港股除权比率：理杏仁复权比率(_lxr_factor)，事件表锁定：只留本地 A、B、C、E(hk_split、hk_dividend、hk_spinoff、hk_allotment)
-    除权日的比率，其余的丢掉(581 只 2010 → 2026：约 2,380 次没有事件的比率，多是停复牌、借壳那天的价格变化)；停牌日见 _factor_rows。
-    这段里一个都没给的，拆股补成拆股比例(2635 2026-03-11 一拆十；同日若还有分红，这部分补不上)；分红、实物分派、供股不补。
-    从 start 的上一交易日取起(同 A 股 adj_factors)：区间第一天的拆股才补得上；只写 [start, end] 的。
+    """港股除权比率(与 us_stock_adj_factor 同一张表的形式)：自算，只读本地日线 hk_stock_daily 和四张事件表，公式同美股：
+    拆股 r(拆后 ÷ 拆前)；现金分红、实物分派按每股价值 v 合计，r + v ÷ 当天收盘(港股分红、实物分派按除权前的每股给，当天收盘是
+    除权后的每股价，同日没有拆股时即美股的 1 + v ÷ 收盘)；实物分派价值是 hk_spinoff 手填的 value。四张事件表经读取函数
+    readers.events(currency='HKD') 读，金额按除权日折成港币，没有汇率的分红丢弃并警告、供股不调。
+    供股同 us_allotment 表注：乘 前收 ÷ 理论除权价，理论除权价 = (前收 + 每股配股数 × 配股价) ÷ (1 + 每股配股数)，配股价不低于前收的不调；同一天的各项相乘。
+    事件归到日线里除权日当天或之后的第一天(停牌日日线没有行，即复牌日)；本地第一天价格之前、上市日及之前的不写。
+    只写 [start, end] 的行，每天累积落库；事件从 start 前最后一个有价格的日子之后读起(同原来"从 start 的上一交易日取起")，
+    周末、停牌期间除权、落到窗口里的才不漏。
+    Compustat Global 核对(2026-12)：拆股 175/177；与理杏仁复权比率不一致的 29 次，Compustat 支持自算 19、理杏仁 1。
     """
     if ts_code is None:
         return pd.DataFrame()
-    raw = keep_trade_days(_lxr_factor(ts_code, _prev_day(start), end), 'XHKG', f'lixingren candlestick {ts_code}')
-    if raw.empty:
+    from qteasy import QT_DATA_SOURCE as ds
+
+    def closes(frm):
+        raw = ds.read_security_data('hk_stock_daily', shares=ts_code, start=frm, end=end, primary_key_in_index=False)
+        return raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
+    begin = pd.Timestamp(start) if start else pd.Timestamp.min
+    # 日更只读 start 前几天起的价格(跨过周末)；那几天没价格(长停牌、新上市)时才读全段，才知道 start 前最后一个有价格的日子
+    close = closes((begin - pd.Timedelta(days=7)).strftime('%Y%m%d')) if start else closes(None)
+    if start and not (close.index < begin).any():
+        close = closes(None)
+    if close.empty:
         return pd.DataFrame()
-    spl = _local_rows('hk_split', ts_code)
-    split = ((spl['numerator'] / spl['denominator']).groupby(pd.to_datetime(spl['ex_date'])).prod()
-             if not spl.empty else pd.Series(dtype='float64'))
-    days = set(split.index)
-    for table in ('hk_dividend', 'hk_spinoff', 'hk_allotment'):
-        rows = _local_rows(table, ts_code)
-        days |= set(pd.to_datetime(rows['ex_date'])) if not rows.empty else set()
-    factor = list(raw['backwardComplexFactor'])
-    keep = set()
-    for day, p, i in _factor_rows(raw, days):
-        if i is not None:
-            keep.add(i)
-        elif day in split.index and p > 0:
-            factor[p] = split[day]
-            keep.add(p)
-    raw = raw.assign(backwardComplexFactor=factor).iloc[sorted(keep)]
-    if start:
-        raw = raw[raw['date'] >= pd.Timestamp(start)]
-    if raw.empty:
+    before = close.index[close.index < begin]
+    since = (before[-1] + pd.Timedelta(days=1)).strftime('%Y%m%d') if len(before) else None
+    from qteasy.readers import events as read_events   # 金额经读取函数折成港币(没有汇率的为空)
+    events = {table: read_events(ts_code, table, since, end, currency='HKD')
+              for table in ('hk_split', 'hk_dividend', 'hk_spinoff', 'hk_allotment')}
+    if all(df.empty for df in events.values()):
         return pd.DataFrame()
-    return pd.DataFrame({
-        'ts_code':    ts_code,
-        'trade_date': raw['date'],
-        'adj_ratio':  raw['backwardComplexFactor'],
-    })
+    basic = ds.read_security_data('hk_stock_basic', shares=ts_code, primary_key_in_index=False)
+    listed = pd.to_datetime(basic.loc[basic['end_date'].isna(), 'list_date']).max() if not basic.empty else pd.NaT
+    listed = pd.Timestamp.min if pd.isna(listed) else listed
+
+    def read(table):  # 事件归到日线里当天或之后的第一天；超出本地价格的、上市日及之前的不写
+        df = events[table]
+        if df.empty:
+            return df
+        date = pd.to_datetime(df['ex_date'])
+        pos = close.index.searchsorted(date)
+        keep = (pos < len(close)) & (date >= close.index[0]) & (date > listed)
+        return df[keep].assign(day=close.index[pos[keep]], ex_date=date[keep])
+    split = {}
+    spl = read('hk_split')
+    for t, r in zip(spl['day'], spl['numerator'] / spl['denominator']) if not spl.empty else []:
+        split[t] = split.get(t, 1.0) * r
+    div = read('hk_dividend')
+    if not div.empty:
+        lost = div['cash_div_tax'].isna()
+        if lost.any():
+            warnings.warn(f'hk_stock_adj_factor {ts_code}: dropped dividends without fx rate to HKD on '
+                          f'{sorted(div.loc[lost, "ex_date"].dt.strftime("%Y-%m-%d"))}')
+    rights = {}
+    alt = read('hk_allotment')
+    prev = close.shift()
+    for t, q, s in zip(alt['day'], alt['ratio'], alt['price']) if not alt.empty else []:
+        if pd.notna(prev[t]) and prev[t] > s:   # 本地第一天的没有前收，不写
+            rights[t] = rights.get(t, 1.0) * prev[t] * (1 + q) / (prev[t] + q * s)
+    cash = [df.set_index('day')[col] for df, col in ((div, 'cash_div_tax'), (read('hk_spinoff'), 'value')) if not df.empty]
+    cash = pd.concat(cash).dropna().groupby(level=0).sum() if cash else pd.Series(dtype='float64')
+    ratio = {}
+    for t in set(split) | set(cash.index) | set(rights):
+        v = cash.get(t, 0.0)
+        r = (split.get(t, 1.0) + (v / close[t] if v > 0 and close[t] > 0 else 0.0)) * rights.get(t, 1.0)
+        if r != 1.0:
+            ratio[t] = r
+    ratio = {t: r for t, r in ratio.items() if t >= begin}
+    if not ratio:
+        return pd.DataFrame()
+    res = pd.DataFrame(sorted(ratio.items()), columns=['trade_date', 'adj_ratio'])
+    res.insert(0, 'ts_code', ts_code)
+    return res
 
 
 def hk_stock_daily(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
