@@ -2341,9 +2341,8 @@ FMP_API_MAP = {
         # latest-financial-statements  ['none', 'none', '', '', 'C', '']：无日期参数，按收录日从新到旧翻页，page 最大 100(文档)，越界报 400；返回全球公司
         # earnings-calendar            ['none', 'none', '', '', 'Y', '89']：与 us_earnings 同一个接口
         [['us_income_latest', 'none', 'none', '', '', 'C', '', 'us_stock_basic,us_split'],
-         # 函数内串三个接口，等价于三行：
+         # 函数内串两个接口，等价于两行：
          # income-statement              ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，不翻页；≤1000条；filingDate 不可靠
-         # income-statement-as-reported  ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit/period，page 不起作用(实测)；≤1000条；2009 年起(XBRL)
          # earnings                      ['ts_code', 'table_index', 'us_stock_basic', '', 'C', '']：只认 symbol/limit，page 不起作用；≤1000条；传 includeReportTimes 才给 periodEnding/fiscalPeriod/fiscalYear
          ['us_income', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_split']],
 
@@ -2458,10 +2457,11 @@ LIXINGREN_API_MAP = {
     'hk_dividend':  # [已审 20261020] hk/company/dividend：只能逐股(文档+实测)；startDate/endDate 按公告日期，两端包含，跨度 ≤10 年(文档)
         ['hk_dividend', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
-    'hk_spinoff':  # [已审 20261020] 函数内串两个接口，等价于两行：
-        # hk/company/dividend     ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234']：与 hk_dividend 同一个接口
-        # hk/company/candlestick  ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600']：与 hk_stock_daily 同一个接口
-        ['hk_spinoff', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
+  # 停用，hk_spinoff 手填：理杏仁、FMP 都没有分拆的价值，理杏仁还漏记(2026-12-21 对 Compustat)。
+  # 'hk_spinoff':  # [已审 20261020] 函数内串两个接口，等价于两行：
+  #     # hk/company/dividend     ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234']：与 hk_dividend 同一个接口
+  #     # hk/company/candlestick  ['ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3600']：与 hk_stock_daily 同一个接口
+  #     ['hk_spinoff', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234'],
 
     'hk_mainbz':  # [已审 20261020] hk/company/operation-revenue-constitution：startDate/endDate 按真实期末过滤、两端包含(实测 start=09-30 含 Q3、end=12-31 含 Q4)，返回的 date 是 UTC 时间(期末前一天 16:00)；跨度 ≤10 年(文档)
         ['hk_mainbz', 'ts_code', 'table_index', 'hk_stock_basic', '', 'Y', '3234', 'hk_income'],

@@ -287,6 +287,8 @@ def hk_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
 
     def closes(frm):
         raw = ds.read_security_data('hk_stock_daily', shares=ts_code, start=frm, end=end, primary_key_in_index=False)
+        if raw.empty:   # 这段没有价格(停牌、新上市)：读出的空表没有列
+            return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
         return raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
     begin = pd.Timestamp(start) if start else pd.Timestamp.min
     # 日更只读 start 前几天起的价格(跨过周末)；那几天没价格(长停牌、新上市)时才读全段，才知道 start 前最后一个有价格的日子

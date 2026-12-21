@@ -1466,8 +1466,8 @@ def us_income(ts_code: str = None,
 
 
 def _us_income_rows(ts_code: str) -> pd.DataFrame:
-    """美股利润表的行：FMP income-statement，EPS、加权股数换成原始值(见 _as_reported_shares)。"""
-    return _as_reported_shares(ts_code, _us_income_statements(ts_code))
+    """美股利润表的行：FMP income-statement，EPS、加权股数换成原始值(见 _shares_original)。"""
+    return _shares_original(ts_code, _us_income_statements(ts_code))
 
 
 def _us_income_statements(ts_code: str) -> pd.DataFrame:
@@ -1520,78 +1520,21 @@ def _us_income_statements(ts_code: str) -> pd.DataFrame:
     return pd.DataFrame(rows)  # 金额为报告原币，见 currency 列
 
 
-def _as_reported_shares(ts_code: str, rows: pd.DataFrame) -> pd.DataFrame:
-    """EPS、加权股数换成原始值(公司当时公布的)：income-statement 的这四列按之后的拆股调整过，以后还会变。
+def _shares_original(ts_code: str, rows: pd.DataFrame) -> pd.DataFrame:
+    """EPS、加权股数换成原始值：income-statement 的这四列按之后的拆股调整过(最新值，以后还会变)。
 
-    Q1–Q3、Y：照 income-statement-as-reported(SEC XBRL 原值)按(截止日, 期别)替换；as-reported 没有的(2009 年前、
-    按国际准则申报的外国公司、缺标签)写空。as-reported 的 Q4 是 FMP 用全年减前三季算的，EPS、加权股数不能相减，不用。
-    Q4 = 全年 − 同一财年之前各期(前三季，或半年报公司的上半年)，按时间区间算：
-        区间：各期从上一期截止日次日起，第一期从上一年报截止日次日起，Q4 到年报截止日
-        股数：先用拆股因子(utilfuncs.later_factor，A、E)把之前各期换到年报披露时的口径，
-              Q4 加权股数 = (全年天数 × 全年股数 − Σ 各期天数 × 各期股数) ÷ Q4 天数(全年股数是按天加权的平均)
-        EPS = (全年净利润 − Σ 各期净利润) ÷ Q4 加权股数；净利润用归属普通股的(EPS 的分子)，没有这个标签用净利润
-    基本、稀释各算一遍；缺上一年报、之前各期不全(不是前三季也不是只有上半年)、任一项为空的，Q4 写空。
-    split_factor = F(提交日, 下载日]，Q4 取年报的；这四列都空的行为空。
-    as-reported 自己的错照存(多类股公司混了股类：BRK-B 2023 Q1 是 A 股的 EPS 和股数)：没有确定的条件识别，
-    EPS × 股数 = 净利润 的分子口径因公司而异(优先股、两类法)，不能当判据。
+    原始 EPS = 最新 × F(提交日, 拉数日]，原始股数 = 最新 ÷ F(utilfuncs.later_factor，A、E)；F 存进 split_factor，
+    这四列都空的行为空。不用 income-statement-as-reported 的 SEC 原值：常有错(负数、0、差 100 倍、累计当单季)，
+    Q4 还要用它倒推，全库对 Compustat 核对 8,492 条错，换成本函数后 7,685 条与 Compustat 一致。
     """
-    tags = {   # 列: XBRL 标签，前一个没有用后一个(BasicAndDiluted 是基本、稀释同一个数)
-        'basic_eps':      ('earningspersharebasic', 'earningspersharebasicanddiluted'),
-        'diluted_eps':    ('earningspersharediluted', 'earningspersharebasicanddiluted'),
-        'shares_out':     ('weightedaveragenumberofsharesoutstandingbasic',
-                           'weightedaveragenumberofshareoutstandingbasicanddiluted'),
-        'shares_out_dil': ('weightedaveragenumberofdilutedsharesoutstanding',
-                           'weightedaveragenumberofshareoutstandingbasicanddiluted'),
-        'profit':         ('netincomelossavailabletocommonstockholdersbasic', 'netincomeloss'),
-        'profit_dil':     ('netincomelossavailabletocommonstockholdersdiluted',
-                           'netincomelossavailabletocommonstockholdersbasic', 'netincomeloss'),
-    }
-    cols = ['basic_eps', 'diluted_eps', 'shares_out', 'shares_out_dil']
     if rows.empty:
         return rows
-    found = {}
-    for period in ('annual', 'quarter'):
-        data = guard('income-statement-as-reported', dict(ts_code=ts_code), lambda ts_code:
-                     _fmp_get('income-statement-as-reported', symbol=ts_code, period=period, limit=1000))
-        if len(data) >= 1000:
-            raise RuntimeError(f'income-statement-as-reported {ts_code} {period} returned {len(data)} rows = api max, '
-                               f'may be incomplete')
-        for item in data:
-            label = 'Y' if item.get('period') == 'FY' else item.get('period')
-            if label not in ('Q1', 'Q2', 'Q3', 'Y'):
-                continue
-            values = item.get('data') or {}
-            found[(to_timezone_datetime(item.get('date'), 'America/New_York'), label)] = \
-                {col: next((v for v in map(_fmp_number, (values.get(t) for t in names)) if not np.isnan(v)), np.nan)
-                 for col, names in tags.items()}
-    ar = pd.DataFrame([found.get((e, p), {}) for e, p in zip(rows['end_date'], rows['period'])],
-                      index=rows.index).reindex(columns=list(tags)).astype('float64')
     rows = rows.copy()
-    rows[cols] = ar[cols].where(rows['period'] != 'Q4')
-
-    single = (rows['cumulative'] == 0) & (rows['period'] != 'Q4')
+    eps, shares = ['basic_eps', 'diluted_eps'], ['shares_out', 'shares_out_dil']
     factor = pd.Series(later_factor([ts_code] * len(rows), rows['filing_date'], 'us', 'AE'), index=rows.index)
-    for i in rows.index[(rows['period'] == 'Q4') & (rows['cumulative'] == 0)]:
-        end, currency = rows.at[i, 'end_date'], rows.at[i, 'currency']
-        same = rows['currency'] == currency
-        year = rows.index[same & (rows['cumulative'] == 1) & (rows['end_date'] == end)]
-        earlier = rows.loc[same & (rows['cumulative'] == 1) & (rows['end_date'] < end), 'end_date']
-        if len(year) != 1 or earlier.empty:
-            continue
-        y, start = year[0], earlier.max()
-        prior = rows[same & single & (rows['end_date'] > start) & (rows['end_date'] < end)].sort_values('end_date')
-        if tuple(prior['period']) not in (('Q1', 'Q2', 'Q3'), ('Q2',)):
-            continue
-        bounds = [start, *prior['end_date'], end]
-        days = pd.Series([(b - a).days for a, b in zip(bounds[:-1], bounds[1:])], index=[*prior.index, i])
-        to_year = factor[prior.index] / factor[y]   # 之前各期的股数换到年报披露时的口径
-        for eps, shares, profit in (('basic_eps', 'shares_out', 'profit'), ('diluted_eps', 'shares_out_dil', 'profit_dil')):
-            w = ((days.sum() * ar.at[y, shares] - (days[prior.index] * ar.loc[prior.index, shares] * to_year).sum())
-                 / days[i])
-            p = ar.at[y, profit] - ar.loc[prior.index, profit].sum(min_count=len(prior))
-            rows.at[i, shares], rows.at[i, eps] = w, p / w
-        factor[i] = factor[y]   # Q4 是年报披露时的口径
-    rows['split_factor'] = factor.where(rows[cols].notna().any(axis=1))
+    rows[eps] = rows[eps].apply(pd.to_numeric).mul(factor, axis=0)
+    rows[shares] = rows[shares].apply(pd.to_numeric).div(factor, axis=0)
+    rows['split_factor'] = factor.where(rows[eps + shares].notna().any(axis=1))
     return rows
 
 
