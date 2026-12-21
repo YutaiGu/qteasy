@@ -2483,8 +2483,10 @@ SHARADAR_API_MAP = {
         # 不传时默认 from=1 年前、to=前一日，默认 10000 行(文档)、按申报日倒序
         [['us_equity_change_latest', 'none', 'none', '', '', 'Y', '', 'us_stock_basic,us_split'],
          ['us_equity_change', 'ts_code', 'table_index', 'us_stock_basic', '', 'Y', '', 'us_stock_basic,us_split']],
-    'us_stock_adj_factor':  # 自算(自保)：真实原始价 + ABC 三张事件表；事件日各一行
-        ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff'],
-    'us_stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序
-        ['us_stock_conv_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', ''],
+    'us_stock_adj_factor':  # 自算(自保)：真实原始价 + ABC 三张事件表；事件日各一行。日更：名单取自 ABC 这次的请求(缓存)；全量退到逐股行
+        [['us_stock_adj_factor_latest', 'none', 'none', '', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff'],
+         ['us_stock_adj_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '', 'us_stock_daily,us_split,us_dividend,us_spinoff']],
+    'us_stock_conv_factor':  # 自算：只读本地拆合股、配股表和日线，不调接口(utilfuncs.conv_factor)；依赖表靠日更顺序。日更：名单取自 us_split 这次的请求(缓存)；全量退到逐股行
+        [['us_stock_conv_factor_latest', 'none', 'none', '', '', 'C', ''],
+         ['us_stock_conv_factor', 'ts_code', 'table_index', 'us_stock_basic', '', 'C', '']],
 }

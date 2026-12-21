@@ -704,3 +704,50 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
     res = pd.DataFrame(sorted(ratio.items()), columns=['trade_date', 'adj_ratio'])
     res.insert(0, 'ts_code', ts_code)
     return res
+
+
+EVENT_LOOKBACK_DAYS = 365   # us_split 日更往前同步的天数(downloader/us.py 用它)；两张因子表日更按它找拆股
+
+
+def _window_codes(kinds: tuple, start: str, end: str) -> set:
+    """[start, end] 里有这几类事件的代码：与事件表日更同样按 us_split 全市场行的天数分段请求 actions，开着请求缓存时直接取事件表
+    那批请求的结果，不发请求、不读库；没有缓存就重发这一批。"""
+    from qteasy.data_channels import get_table_fetch_spec, _parse_additional_time_args
+    chunk = next(s.start_end_chunk_size for s in get_table_fetch_spec('sharadar', 'us_split') if s.fill_arg_type == 'none')
+    return set().union(*(_shr_actions(kinds, c['start'], c['end'])['ts_code']
+                         for c in _parse_additional_time_args(chunk, start, end)))
+
+
+def _factor_rows(table: str, args: list) -> pd.DataFrame:
+    """名单里的股票用 table 的逐股行算并合并返回；复用下载器的并行下载(同 fmpfuncs._us_latest_statements)"""
+    from qteasy.data_channels import fetch_batched_table_data, route_table_specs
+    if not args:
+        return pd.DataFrame()
+    spec = route_table_specs('sharadar', table, [a['ts_code'] for a in args])[0]
+    frames = [res['data'] for res in fetch_batched_table_data(
+            table=table, channel='sharadar', fetch_spec=spec, arg_list=args,
+            download_batch_size=api_guard._throttle['size'],  # 沿用本次下载任务的节流设置
+            download_batch_interval=api_guard._throttle['interval'],
+    ) if not res['data'].empty]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def us_stock_conv_factor_latest(start: str = None, end: str = None) -> pd.DataFrame:
+    """日更：us_split 这次覆盖写的窗口 [start, end] 里有拆股的股票，逐只重算转换因子(us_allotment 没有数据源，是空表)。
+    全量直接报错，整张清单退到逐股行(全部股票)。"""
+    if api_guard.is_full():
+        raise RuntimeError('us_stock_conv_factor_latest is for daily updates, a full download goes per stock')
+    codes = _window_codes(('split',), start, end)
+    return _factor_rows('us_stock_conv_factor', [{'ts_code': c, 'start': start, 'end': end} for c in sorted(codes)])
+
+
+def us_stock_adj_factor_latest(start: str = None, end: str = None) -> pd.DataFrame:
+    """日更：事件表这次写了谁就重算谁。us_split 往前同步了 EVENT_LOOKBACK_DAYS 天，这期间有拆股的从那天起重算；
+    分红、分拆在本次窗口 [start, end] 里有事件的按本次窗口。全量直接报错，整张清单退到逐股行(全部股票)。"""
+    if api_guard.is_full():
+        raise RuntimeError('us_stock_adj_factor_latest is for daily updates, a full download goes per stock')
+    split_start = (pd.Timestamp(start) - pd.Timedelta(days=EVENT_LOOKBACK_DAYS)).strftime('%Y%m%d')
+    split = _window_codes(('split',), split_start, end)
+    cash = _window_codes(('dividend', 'spinoff', 'spinoffdividend'), start, end) - split
+    return _factor_rows('us_stock_adj_factor', [{'ts_code': c, 'start': split_start, 'end': end} for c in sorted(split)] +
+                        [{'ts_code': c, 'start': start, 'end': end} for c in sorted(cash)])
