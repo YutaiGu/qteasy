@@ -658,13 +658,14 @@ def _replace_universe(data_source, table, channel) -> set:
 
 def _delete_stale_rows(data_source, table, spec, kwargs, data, universe) -> int:
     """覆盖写入：这个任务的范围里，库里有、这次没下载到的行删掉。范围 = 代码(逐股任务是这一只，全市场任务是 universe)
-    × 日期主键在 [start, end] 内。前提：下载函数返回这个范围里数据源的全部行，接口出错报错、不返回空。"""
+    × 日期主键在 [start, end] 内 × 上市日起(上市前的不追踪，写入时不写，这里也不删：代码被重用时那是老证券的行)。
+    前提：下载函数返回这个范围里数据源的全部行，接口出错报错、不返回空。"""
     from .datatables import get_built_in_table_schema
     _, _, primary_key, _ = get_built_in_table_schema(table)
     code, date = primary_key
     codes = [kwargs[spec.fill_arg_name]] if spec.fill_arg_type == 'table_index' else None
-    local = data_source.read_table_data(table, shares=codes, start=kwargs.get('start'), end=kwargs.get('end'),
-                                        primary_key_in_index=False)
+    local = data_source._drop_before_listing(table, data_source.read_table_data(
+        table, shares=codes, start=kwargs.get('start'), end=kwargs.get('end'), primary_key_in_index=False))
     if local.empty:
         return 0
     if codes is None:

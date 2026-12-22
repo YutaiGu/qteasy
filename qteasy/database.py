@@ -1685,7 +1685,7 @@ class DataSource:
                            ) -> pd.DataFrame:
         """ 按证券读：参数同 read_table_data，shares 里每只证券用过的各个代码按基本信息表(多行结构，见
         DOWNLOAD_DESIGN #9)拼起来。别的证券用这个代码的时段不要；同一天几个代码都有(数据源把旧代码时期的也放在
-        新代码下)，只取那天正在用的代码的行；已退市的到退市日为止。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
+        新代码下)，只取那天正在用的代码的行；上市前的不追踪；已退市的到退市日为止。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
         供按代码分组、不写回的调用方用。shares 为 None 时是基本信息表里的全部证券，逐只同样处理，relabel 标成现在的代码。
         基本信息表里没有的代码没有维护，传不传都不返回。表是基本信息表、或对应的基本信息表不是多行结构时，同 read_table_data。
         """
@@ -1715,9 +1715,11 @@ class DataSource:
         parts = []
         for share, segments in securities:
             df = whole.iloc[np.sort(np.concatenate([at_code.get(c, np.empty(0, int)) for c in segments]))]
+            day = pd.to_datetime(df[time]).dt.normalize()
+            listed = min(a for mine, _ in segments.values() for a, _ in mine)   # 第一段从上市日起(#9)
+            df, day = df[day >= listed], day[day >= listed]   # 上市前的不追踪
             if df.empty:
                 continue
-            day = pd.to_datetime(df[time]).dt.normalize()
             ends = [b for _, b in list(segments.values())[-1][0]]   # 最后用的代码各段都截止了 = 已退市，退市日之后的不要
             if all(pd.notna(b) for b in ends):
                 df, day = df[day <= max(ends)], day[day <= max(ends)]
@@ -1754,6 +1756,18 @@ class DataSource:
         asset_type = TABLE_MASTERS[table][3]
         return next((t for t, m in TABLE_MASTERS.items() if table_is_basics(t) and m[3] == asset_type
                      and 'cur_code' in get_built_in_table_schema(t)[0]), None)
+
+    def _drop_before_listing(self, table, df) -> pd.DataFrame:
+        """上市前的不追踪：去掉日期早于这个代码最近一只证券上市日的行(写入、覆盖写入删旧行前用)。代码被重用时，
+        新证券上市前的行不写，老证券存在这个代码下的行也不删。表没有多行基本信息表、或代码不在基本信息表里的不动。"""
+        basic = self._security_basic(table)
+        if basic is None or df.empty:
+            return df
+        _, _, primary_key, pk_dtypes = get_built_in_table_schema(table)
+        time = next(k for k, t in zip(primary_key, pk_dtypes) if t in ('date', 'datetime'))
+        rows = self.read_table_data(basic, primary_key_in_index=False).sort_values('start_date')
+        since = df['ts_code'].map(pd.to_datetime(rows.drop_duplicates('ts_code', keep='last').set_index('ts_code')['list_date']))
+        return df[since.isna() | (pd.to_datetime(df[time]).dt.normalize() >= since)]
 
     def export_table_data(self, table, file_name=None, file_path=None, shares=None, start=None, end=None):
         """ 将数据表中的数据读取出来之后导出到一个文件中，便于用户使用过程中小规模转移数据或察看数据
@@ -1967,6 +1981,7 @@ class DataSource:
             dnld_data = dnld_data.reindex(columns=table_columns, copy=False)
         # 丢弃主键超长的行，否则单行脏数据会导致整批写入被数据库拒绝
         dnld_data = self._drop_oversized_primary_keys(dnld_data, table, primary_keys, pk_dtypes)
+        dnld_data = self._drop_before_listing(table, dnld_data)
         if dnld_data.empty:
             return 0
         if self.source_type == 'file':
