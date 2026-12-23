@@ -35,6 +35,7 @@ from .utilfuncs import (
     date_to_month_format,
     date_to_quarter_format,
     sanitize_filename,
+    CONV_TABLES,
 )
 
 from .datatables import (
@@ -160,8 +161,8 @@ def _clip_df_to_column_dtypes(df: pd.DataFrame, columns: list, dtypes: list) -> 
 
 
 # 进程内缓存的表：常读的依赖表。本进程写后立即作废(write_table_data)，别的进程写的最多 CACHE_TTL 后读到
-CACHED_TABLES = {t for t in TABLE_MASTERS if table_is_basics(t)} | {'trade_calendar', 'hk_trade_calendar',
-                                                                     'us_trade_calendar', 'fx_daily'}
+CACHED_TABLES = {t for t in TABLE_MASTERS if table_is_basics(t)} | set(CONV_TABLES.values()) | {
+    'trade_calendar', 'hk_trade_calendar', 'us_trade_calendar', 'fx_daily'}
 CACHE_TTL = pd.Timedelta(hours=1)
 
 
