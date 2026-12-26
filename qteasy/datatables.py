@@ -718,6 +718,9 @@ TABLE_SCHEMA = {
                         '上市日期(改代码后 tushare 沿用旧代码的)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
                         '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 15,
+         'kinds':      dict.fromkeys(['end_date', 'cur_code', 'src_error', 'in_pool', 'stock_daily', 'stock_adj_factor', 'stock_indicator',
+                                      'income', 'balance', 'cashflow', 'forecast', 'express', 'disclosure_date', 'report_rc',
+                                      'dividend', 'split', 'equity_change', 'fina_mainbz', 'stock_conv_factor'], ('internal', 1)),
          'prime_keys': [0, 1]
          },
 
@@ -737,6 +740,10 @@ TABLE_SCHEMA = {
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
                         '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] +
                        ['全量标记(Y：这一行的代码全量下过，列名 = 表名；两个通道各写一部分列的表，第二个通道用 表名_通道)'] * 15,
+         'kinds':      dict.fromkeys(['end_date', 'cur_code', 'src_error', 'in_pool', 'hk_stock_daily', 'hk_stock_adj_factor', 'hk_stock_indicator',
+                                      'hk_split', 'hk_allotment', 'hk_dividend', 'hk_spinoff', 'hk_equity_change', 'hk_income',
+                                      'hk_income_fmp', 'hk_balance', 'hk_balance_fmp', 'hk_cashflow', 'hk_mainbz',
+                                      'hk_stock_conv_factor'], ('internal', 1)),
          'prime_keys': [0, 1]
          },
 
@@ -747,6 +754,7 @@ TABLE_SCHEMA = {
                         'varchar(4)', 'varchar(10)', 'varchar(12)', 'varchar(9)', 'varchar(255)', 'text'],
          'remarks':    ['基金代码', '名称', '资产类别', '管理人', '成立日期', '费率(%)',
                         '净值币种', '注册地', 'ISIN', 'CUSIP', '官网', '简介'],
+         'kinds':      {'expense_ratio': ('pct', 1)},
          'prime_keys': [0]},
 
     'us_index_basic':  # 美股指数基本信息(FMP index-list)，只留 USD 计价的指数
@@ -771,12 +779,14 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'amount'],
          'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double'],
          'remarks':    ['代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交额(美元)'],
+         'kinds':      {'amount': ('money', 1)},
          'prime_keys': [0, 1]},
 
     'fx_daily':  # 外汇日线行情(FMP historical-price-eod/full)，列名同 us_daily
         {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol'],
          'dtypes':     ['varchar(10)', 'date', 'double', 'double', 'double', 'double', 'double'],
          'remarks':    ['货币对代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(不明)'],   # FMP 没说外汇的 vol 是什么
+         'kinds':      {'vol': ('internal', 1)},   # 单位不明，不返回
          'prime_keys': [0, 1]},
 
     'us_treasury':  # 美国国债收益率(FMP treasury-rates)，期限列名同 shibor
@@ -784,6 +794,7 @@ TABLE_SCHEMA = {
          'dtypes':     ['date'] + ['float'] * 12,
          'remarks':    ['日期', '1个月', '2个月', '3个月', '6个月', '1年', '2年', '3年', '5年', '7年', '10年', '20年',
                         '30年'],
+         'kinds':      dict.fromkeys(['1m', '2m', '3m', '6m', '1y', '2y', '3y', '5y', '7y', '10y', '20y', '30y'], ('pct', 1)),
          'prime_keys': [0]},
 
     'us_stock_basic':  # 美股基本信息表：一行 = 一只证券用某个代码的一段时间，只记此刻的状态(sharadarfuncs._diff_rows)
@@ -800,6 +811,9 @@ TABLE_SCHEMA = {
                         '上市日(Sharadar 最早价格日，1998 年前上市的约为 1997-12-31)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
                         '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 12,
+         'kinds':      dict.fromkeys(['end_date', 'cur_code', 'src_error', 'in_pool', 'us_stock_daily', 'us_stock_adj_factor', 'us_stock_indicator',
+                                      'us_split', 'us_dividend', 'us_spinoff', 'us_equity_change', 'us_income', 'us_balance',
+                                      'us_cashflow', 'us_mainbz', 'us_stock_conv_factor'], ('internal', 1)),
          'prime_keys': [0, 1]
         },
 
@@ -1006,6 +1020,7 @@ TABLE_SCHEMA = {
                         'float', 'double', 'double'],
          'remarks':    ['证券代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '昨收价', '涨跌额',
                         '涨跌幅', '成交量(手)', '成交额(千元)'],
+         'kinds':      {'vol': ('share', 100), 'amount': ('money', 1e3)},
          'prime_keys': [0, 1]
          },
 
@@ -1015,6 +1030,7 @@ TABLE_SCHEMA = {
                         'double'],
          'remarks':    ['证券代码', '交易日期时间', '开盘价', '最高价', '最低价', '收盘价', '成交量(股)',
                         '成交额(元)'],
+         'kinds':      {'vol': ('share', 1), 'amount': ('money', 1)},
          'prime_keys': [0, 1]
          },
 
@@ -1032,6 +1048,7 @@ TABLE_SCHEMA = {
          'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double', 'double'],
          'remarks':    ['股票代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(股)',
                         '拆股因子(源给拆股调整后的值时入库乘回用的 F：接口原值 = 开高低 ÷ F、成交量 × F；源给原始值为空)'],
+         'kinds':      {'vol': ('share', 1), 'split_factor': ('internal', 1)},
          'prime_keys': [0, 1]
          },
 
@@ -1039,6 +1056,7 @@ TABLE_SCHEMA = {
         {'columns':    ['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'vol', 'amount'],
          'dtypes':     ['varchar(20)', 'date', 'float', 'float', 'float', 'float', 'double', 'double'],
          'remarks':    ['股票代码', '交易日期', '开盘价', '最高价', '最低价', '收盘价', '成交量(股)', '成交额(港元)'],
+         'kinds':      {'vol': ('share', 1), 'amount': ('money', 1)},
          'prime_keys': [0, 1]
          },
 
@@ -1341,7 +1359,7 @@ TABLE_SCHEMA = {
          'remarks':    ['股票代码', '报告期(实际截止日，接口的 date)', '父项(按業務類型分 / 按地區分；合計行记它自己)',
                         '项目名称(繁体，接口原文)', '期别(同 hk_income 同一截止日)', '累计(全为 1，年初累计)', '财年(同 hk_income)', '公告日期',
                         '收入', '成本', '毛利率', '货币'],
-         'kinds':      {'bz_sales': ('money', 1), 'bz_cost': ('money', 1)},
+         'kinds':      {'period': ('label', 1), 'fiscal_year': ('internal', 1), 'bz_sales': ('money', 1), 'bz_cost': ('money', 1)},
          'prime_keys': [0, 1, 2, 3]},
 
     'us_mainbz':  # 美股营收构成(FMP revenue-product-segmentation / revenue-geographic-segmentation)：每个项目一行，期别、财年、累计同 us_income
@@ -1352,7 +1370,7 @@ TABLE_SCHEMA = {
          'remarks':    ['股票代码', '报告期(实际截止日，FMP 的 date)', '期别(同 us_income：Q1–Q4，FY 记 Y)',
                         '累计(季度 0 / 年度 1)', '币种(FMP 的 reportedCurrency)', '来源(fmp)',
                         '拆分方式(P 按产品 / D 按地区，同 fina_mainbz；取自哪个接口)', '项目名称(接口原文)', '财年(FMP 的 fiscalYear)', '收入'],
-         'kinds':      {'bz_sales': ('money', 1)},
+         'kinds':      {'period': ('label', 1), 'source': ('internal', 1), 'fiscal_year': ('internal', 1), 'bz_sales': ('money', 1)},
          'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7]
          },
 
@@ -1363,7 +1381,8 @@ TABLE_SCHEMA = {
                         'double', 'double', 'date'],
          'remarks':    ['股票代码', '报告期', '财报发布日', 'bmo 盘前 / amc 盘后', 'FMP 财季标签 Q1–Q4', 'FMP 财年',
                         '发布日是否已确认(0 为 FMP 预估)', '预期 EPS', '预期营收', 'FMP 更新日'],
-         'kinds':      {'eps_estimate': ('per_share', 1), 'revenue_estimate': ('money', 1)},
+         'kinds':      {'fiscal_period': ('label', 1), 'fiscal_year': ('internal', 1),
+                        'eps_estimate': ('per_share', 1), 'revenue_estimate': ('money', 1)},   # 交易币种：ADR 是美元，港股是港元
          'prime_keys': [0, 1]},
 
     'us_balance':
@@ -1583,6 +1602,7 @@ TABLE_SCHEMA = {
                          "float", "float", "float", "float"],
          'remarks':     ["TS指数代码", "交易日", "开盘点位", "收盘点位", "最高点位", "最低点位", "昨日收盘点", "涨跌点位",
                          "涨跌幅", "振幅", "成交量(万股)", "成交额(万元)"],
+         'kinds':       {'vol': ('share', 1e4), 'amount': ('money', 1e4)},
          'prime_keys':  [0, 1]
          },
 
@@ -1707,6 +1727,7 @@ TABLE_SCHEMA = {
         {'columns':    ['index_code', 'trade_date', 'con_code', 'weight'],
          'dtypes':     ['varchar(24)', 'date', 'varchar(20)', 'float'],
          'remarks':    ['指数代码', '交易日期', '成分代码', '权重(%)'],
+         'kinds':      {'weight': ('pct', 1)},
          'prime_keys': [0, 1, 2]
          },
 
@@ -2212,7 +2233,8 @@ TABLE_SCHEMA = {
                         '币种(接口的 curr_type)', '来源(tushare)', '拆分方式(P 按产品 / D 按地区 / I 按行业 / S 按销售模式)',
                         '项目名称(接口原文，含合计、抵销等行)', '财年(同 income，自然年)', '更新标识(0 未修改 / 1 更正过)',
                         '收入', '利润', '成本'],
-         'kinds':      {'bz_sales': ('money', 1), 'bz_profit': ('money', 1), 'bz_cost': ('money', 1)},
+         'kinds':      {'period': ('label', 1), 'source': ('internal', 1), 'fiscal_year': ('internal', 1), 'update_flag': ('internal', 1),
+                        'bz_sales': ('money', 1), 'bz_profit': ('money', 1), 'bz_cost': ('money', 1)},
          'prime_keys': [0, 1, 2, 3, 4, 5, 6, 7]
          },
 

@@ -7,7 +7,7 @@ import pandas as pd
 
 from qteasy.datatables import get_built_in_table_schema, get_table_kinds
 from qteasy.us_estimates_db import fill_currency
-from qteasy.utilfuncs import annual_end_of, calendar_quarter, forecast_annual_end, later_factor, to_currency
+from qteasy.utilfuncs import annual_end_of, calendar_quarter, forecast_annual_end, later_factor, str_to_list, to_currency
 
 FIRST, LAST = '19000101', '21001231'
 MARKET_CURRENCY = {'cn': 'CNY', 'hk': 'HKD', 'us': 'USD', 'us_fund': 'USD'}
@@ -18,9 +18,61 @@ EVENT_TABLES = ['stock_indicator', 'hk_stock_indicator', 'us_stock_indicator',
                 'us_fund_dividend', 'us_fund_split',
                 'stock_adj_factor', 'hk_stock_adj_factor', 'us_stock_adj_factor', 'us_fund_adj_factor']
 STATEMENT_TABLES = ['income', 'balance', 'cashflow', 'hk_income', 'hk_balance', 'hk_cashflow',
-                    'us_income', 'us_balance', 'us_cashflow']
-ESTIMATE_TABLES = ['estimates', 'estimates_fmp', 'hk_estimates', 'us_estimates', 'report_rc']
+                    'us_income', 'us_balance', 'us_cashflow',
+                    'fina_mainbz', 'hk_mainbz', 'us_mainbz', 'express', 'disclosure_date', 'hk_earnings', 'us_earnings']
+KLINE_TABLES = {   # 资产: ({频率: 原始价表}, 复权表)
+    'stock':        ({'d': 'stock_daily'}, 'stock_adj_factor'),
+    'index':        ({'d': 'index_daily', '1min': 'index_1min'}, None),
+    'global_index': ({'d': 'global_index_daily'}, None),
+    'us_stock':     ({'d': 'us_stock_daily'}, 'us_stock_adj_factor'),
+    'us_fund':      ({'d': 'us_fund_daily', '1min': 'us_fund_1min'}, 'us_fund_adj_factor'),
+    'hk_stock':     ({'d': 'hk_stock_daily'}, 'hk_stock_adj_factor'),
+    'crypto':       ({'d': 'crypto_daily', '1min': 'crypto_1min'}, None),
+    'fx':           ({'d': 'fx_daily'}, None),
+}
+PRICES = ['open', 'high', 'low', 'close']
+ESTIMATE_TABLES = ['estimates', 'estimates_fmp', 'hk_estimates', 'us_estimates', 'report_rc', 'forecast']
+REFERENCE_TABLES = ['stock_basic', 'hk_stock_basic', 'us_stock_basic', 'us_fund_basic', 'index_basic', 'global_index_basic',
+                    'fx_basic', 'crypto_basic', 'sw_industry_basic', 'sw_industry_detail', 'index_weight',
+                    'trade_calendar', 'hk_trade_calendar', 'us_trade_calendar', 'us_treasury']
+AS_OF = {'express': 'ann_date', 'forecast': 'ann_date', 'hk_earnings': 'updated', 'us_earnings': 'updated'}   # 日期主键是报告期的表：数字是哪天的
 PERIOD_END = {'Q1': '0331', 'Q2': '0630', 'Q3': '0930', 'Y': '1231'}   # report_rc 只给财年和期别
+
+
+def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) -> pd.DataFrame:
+    """一个代码的 K 线。asset、freq 见 KLINE_TABLES；start/end：YYYYMMDD，两端包含，可只给一头。
+    adj：'none' 原始价，'f' 前复权，'b' 后复权；只调开高低收。库里只存原始价，复权在这里算。
+    base：复权基准日，这天的价格不变。不传时前复权是今天，后复权是读到的第一根；分段读同一只时各段要传同一个。
+    单位：成交量为股，成交额为元(各市场本币)，表里没有或单位不明的为空。
+    返回以 trade_date / trade_time 为索引的 open/high/low/close/vol/amount。"""
+    if asset not in KLINE_TABLES:
+        raise ValueError(f'asset 可选 {list(KLINE_TABLES)}：{asset}')
+    tables, adj_table = KLINE_TABLES[asset]
+    if freq not in tables:
+        raise ValueError(f'{asset} 没有 {freq} 表，可选 {list(tables)}')
+    if adj not in ('none', 'f', 'b'):
+        raise ValueError(f"adj 只能是 'none'、'f'、'b'：{adj}")
+    from qteasy import QT_DATA_SOURCE as ds
+    table = tables[freq]
+    time = _date_key(table)
+    frame = ds.read_security_data(table, shares=symbol, start=_day(start or FIRST), end=f'{pd.Timestamp(end or LAST):%Y-%m-%d} 23:59:59',
+                                  primary_key_in_index=False)
+    if frame.empty:
+        return pd.DataFrame(columns=[*PRICES, 'vol', 'amount'], index=pd.DatetimeIndex([], name=time))
+    frame = frame[[c for c in _columns(table) if c in frame.columns]].reindex(columns=[time, *PRICES, 'vol', 'amount'])
+    _to_base_unit(frame, {c: v for c, v in get_table_kinds(table).items() if c in frame.columns})
+    frame[time] = pd.to_datetime(frame[time])
+    frame = frame.sort_values(time).set_index(time)
+    if adj != 'none' and adj_table is not None:
+        days = frame.index.normalize()   # 分钟线取所在交易日的因子：除权日开盘起生效
+        base = pd.Timestamp(base) if base else pd.Timestamp.today() if adj == 'f' else days[0]
+        ratio = ds.read_security_data(adj_table, shares=symbol, primary_key_in_index=False)
+        if not ratio.empty:
+            ratio = ratio.set_index(pd.to_datetime(ratio['trade_date']))['adj_ratio'].astype(float).sort_index()
+            factor = np.concatenate([[1.0], ratio.cumprod()])   # 累计因子：到那天为止(含)各除权日比率连乘，之前没有的为 1
+            at = lambda day: factor[ratio.index.searchsorted(day, side='right')]
+            frame[PRICES] = frame[PRICES].mul(at(days) / at(base), axis=0)
+    return frame
 
 
 def events(symbols, table, start=None, end=None, adjust='original', currency=None) -> pd.DataFrame:
@@ -42,46 +94,85 @@ def events(symbols, table, start=None, end=None, adjust='original', currency=Non
 
 def estimates(symbols, table, start=None, end=None, adjust='original', currency=None) -> pd.DataFrame:
     """盈利预测：一张表、几只证券、一段观测日。
-    symbols：代码或代码列表；start/end：YYYYMMDD，两端包含，可只给一头，按观测日(trade_date；report_rc 是 report_date)。
+    symbols：代码或代码列表；start/end：YYYYMMDD，两端包含，可只给一头，按观测日(trade_date；report_rc 是 report_date，forecast 是 ann_date)。
     adjust、currency、单位同 events：每股按观测日到今天的拆股、配股换，汇率按观测日。美港的 FMP 行来源不给币种，按财报的补。
 
     quarter 是预测目标期截止的日历季度(Compustat 规则，见 calendar_quarter)；cumulative 1 = 财年初累计到这一季(美港都是全年)，
     0 = 单期。一期 = (quarter, cumulative)，不按 target_date 认：来源会改它(苹果 2027-09-30 → 2027-09-26)。
     period 是标识，原样返回，不是财季：美港 Q 一季、H 半年、Y 全年，空 = 定不了；A 股 Q1–Q3 是来源给的，前几季累计。
-    除 report_rc(逐篇研报)外，表里只记变化：某天的预期 = 那天及之前每一期最后一条；已披露的期留着披露前最后一版。
+    forecast 是公司自己的业绩预告，数字都是财年初累计，没有 period、cumulative。
+    除 report_rc(逐篇研报)、forecast(每次公告一行)外，表里只记变化：某天的预期 = 那天及之前每一期最后一条；已披露的期留着披露前最后一版。
     返回表定义的列加 quarter，去掉 split_factor 和来源的财年。"""
     _check(table, ESTIMATE_TABLES, adjust, currency)
     from qteasy import QT_DATA_SOURCE as ds
     schema = get_built_in_table_schema(table)[0]
     date = _date_key(table)
-    label = _of_kind(table, 'label')[0]
-    columns = [c for c in _columns(table) if c != label]
+    label = _of_kind(table, 'label')
+    columns = [c for c in _columns(table) if c not in label]
     at = columns.index(date) + 1
-    columns[at:at] = ['quarter', label]
+    columns[at:at] = ['quarter', *label]
+    naming = {c: 'period' for c in label}
     frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
     if frame.empty:
-        return pd.DataFrame(columns=columns).rename(columns={label: 'period'})
+        return pd.DataFrame(columns=columns).rename(columns=naming)
     frame = frame.reset_index(drop=True)
     market = _market(table)
-    if market == 'cn':   # A 股都是 12 月结账
-        target = pd.to_datetime(frame['target_date'] if 'target_date' in schema else
-                                frame['fiscal_year'].astype(str) + frame['period'].map(PERIOD_END))
-        annual = target + pd.offsets.YearEnd(0)
-    else:                # 年报 = 财报的年报，加上全年预测的目标期(还没出年报的财年靠它定)
-        income = ds.read_security_data(f'{market}_income', shares=symbols, primary_key_in_index=False, relabel=True)
+    income = _income(symbols, market)
+    if market != 'cn':
         frame = fill_currency(frame, income)
-        target = pd.to_datetime(frame['target_date'])
-        full = pd.to_numeric(frame['cumulative']).eq(1)
-        rows = pd.DataFrame({'ts_code': frame['ts_code'], 'end_date': target})
-        years = [rows[full]]
-        if not income.empty:
-            reported = income['period'].eq('Y') | (income['period'].eq('Q4') & income['cumulative'].eq(1))
-            years.append(income.loc[reported, ['ts_code', 'end_date']].assign(
-                end_date=lambda d: pd.to_datetime(d['end_date'])))
-        annual = forecast_annual_end(rows, pd.concat(years, ignore_index=True))
-    frame['quarter'] = calendar_quarter(target, annual)
+    goal = next((c for c in ('target_date', 'end_date') if c in schema), None)
+    frame['quarter'] = _target_quarter(frame, pd.to_datetime(
+        frame[goal] if goal else frame['fiscal_year'].astype(str) + frame['period'].map(PERIOD_END)), market, income)
     frame = frame[pd.to_datetime(frame[date]).between(pd.Timestamp(start or FIRST), pd.Timestamp(end or LAST))]
-    return _standardise(frame[columns].reset_index(drop=True), table, adjust, currency).rename(columns={label: 'period'})
+    return _standardise(frame[columns].reset_index(drop=True), table, adjust, currency).rename(columns=naming)
+
+
+def _income(symbols, market):
+    """定财年用的利润表；A 股都是 12 月结账，不用读"""
+    from qteasy import QT_DATA_SOURCE as ds
+    return None if market == 'cn' else ds.read_security_data(f'{market}_income', shares=symbols, primary_key_in_index=False, relabel=True)
+
+
+def _target_quarter(frame, target, market, income):
+    """目标期(可能还没到)的日历季度。年报 = 财报的年报，加上全年预测的目标期(还没出年报的财年靠它定)"""
+    if market == 'cn':
+        return calendar_quarter(target, target + pd.offsets.YearEnd(0))
+    rows = pd.DataFrame({'ts_code': frame['ts_code'], 'end_date': target})
+    years = [rows[pd.to_numeric(frame['cumulative']).eq(1)] if 'cumulative' in frame.columns else rows[:0]]
+    if not income.empty:
+        reported = income['period'].eq('Y') | (income['period'].eq('Q4') & income['cumulative'].eq(1))
+        years.append(income.loc[reported, ['ts_code', 'end_date']].assign(end_date=lambda d: pd.to_datetime(d['end_date'])))
+    return calendar_quarter(target, forecast_annual_end(rows, pd.concat(years, ignore_index=True)))
+
+
+def reference(table, symbols=None, start=None, end=None) -> pd.DataFrame:
+    """参考表：证券清单、行业、指数成分权重、交易日历、美债收益率。
+    symbols：代码或代码列表，不传为全部；按 ts_code 筛，没有这一列的：申万行业、指数权重按 index_code，日历按 exchange。
+    start/end：YYYYMMDD，两端包含，可只给一头；只有日历、指数权重、美债有日期。
+    证券清单一只一行，只给现在的代码，改掉的旧代码、已退市的不给。百分比为小数。返回表定义的列，去掉 internal。"""
+    _check(table, REFERENCE_TABLES, 'original', None)
+    from qteasy import QT_DATA_SOURCE as ds
+    names, dtypes, primary_key, pk_dtypes = get_built_in_table_schema(table)
+    key = next((k for k, t in zip(primary_key, pk_dtypes) if t.startswith('varchar')), None)   # read_table_data 按它筛
+    code = 'ts_code' if 'ts_code' in names else key
+    current = 'cur_code' in names   # 多行结构：一行 = 一只证券用某个代码的一段时间，截止日为空的是现在的行
+    dated = 'date' in pk_dtypes and not current
+    if symbols is not None and code is None:
+        raise ValueError(f'{table} 没有代码，不收 symbols')
+    if not dated and (start or end):
+        raise ValueError(f'{table} 没有日期，不收 start/end')
+    span = {'start': _day(start or FIRST), 'end': _day(end or LAST)} if dated else {}
+    frame = ds.read_table_data(table, shares=symbols if code == key else None, primary_key_in_index=False, **span)
+    columns = _columns(table)
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    if symbols is not None and code != key:
+        frame = frame[frame[code].isin(str_to_list(symbols) if isinstance(symbols, str) else symbols)]
+    if current:
+        frame = frame[frame['end_date'].isna()]
+    frame = frame[columns].reset_index(drop=True)
+    _to_base_unit(frame, get_table_kinds(table))
+    return _to_dates(frame, table)
 
 
 def _of_kind(table, kind) -> list:
@@ -99,7 +190,7 @@ def _standardise(frame, table, adjust, currency):
     kinds = {c: v for c, v in get_table_kinds(table).items() if c in frame.columns}
     date, market = _date_key(table), _market(table)
     _to_base_unit(frame, kinds)
-    frame[date] = pd.to_datetime(frame[date])
+    _to_dates(frame, table)
     if adjust == 'latest':
         _to_latest(frame, kinds, later_factor(frame['ts_code'], frame[date], market, 'A' if market == 'us_fund' else 'AE'))
     if currency is not None:
@@ -112,7 +203,7 @@ def _standardise(frame, table, adjust, currency):
 
 
 def statements(symbols, table, start=None, end=None, form='q', adjust='original', currency=None) -> pd.DataFrame:
-    """三大报表：一张表、几只证券，每家公司每个财季一行，来源已合并。
+    """三大报表和其他按报告期存的表：一张表、几只证券，每家公司每个财季一行，来源已合并。主营构成每个财季每个项目一行。
     symbols：代码或代码列表；start/end：日历季度 'YYYYQn'(Compustat 规则，见 calendar_quarter)，两端包含，可只给一头；整段历史都读出来算好，最后才按它截。
     form：'q' 单期(这一季；只出半年报的公司是这半年)；'ytd' 财年初累计到这一季。资产负债表是期末数，不分。
     adjust：'original' 披露时的值；'latest' 股数 × F、每股 ÷ F，按之后的拆股、配股换到今天。
@@ -123,24 +214,35 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
     2. 金额没有正好这段的，用累计相减，再没有用各段相加；缺一段就留空。每股、股数、比率不能加减，没有就留空。
     年就是 quarter 的前 4 位；不给公司财年，来源写的年份各说各的(理杏仁统一平移过，FMP 有的公司标错)。
     返回 quarter(日历季度)、period(标识，公司财年里的哪一段，和 cumulative 一起看：Q3 + 0 单独一季，Q3 + 1 前三季，Q4 + 1 全年；不是财季)、
-    filing_date(披露日，A 股为 f_ann_date)、currency，加表里的数值列。"""
+    filing_date(披露日，A 股为 f_ann_date，美股、A 股主营构成没有)、currency，加表里的数值列。
+
+    express、disclosure_date、hk_earnings、us_earnings 一期只有一行，照表返回，只加 quarter、换单位；form 不起作用，express 是财年初
+    累计。口径、汇率按数字的日期(AS_OF)；currency 不传时 express 是 CNY，财报日历是市场币种。"""
     _check(table, STATEMENT_TABLES, adjust, currency)
     if form not in ('q', 'ytd'):
         raise ValueError(f"form 只能是 'q' 或 'ytd'：{form}")
     first, last = _quarter_number(start or '1900Q1'), _quarter_number(end or '2100Q4')
+    names, _, primary_key, _ = get_built_in_table_schema(table)
+    if 'cumulative' not in names:
+        return _as_stored(symbols, table, first, last, adjust, currency)
     from qteasy import QT_DATA_SOURCE as ds
     market, point = _market(table), table.endswith('balance')
     target = currency or MARKET_CURRENCY[market]
     kinds = get_table_kinds(table)
-    keys = {'ts_code', 'end_date', 'f_ann_date', 'filing_date', 'cumulative', 'currency', *_of_kind(table, 'label')}
-    values = [c for c in _columns(table) if c not in keys]
-    head = ['ts_code', 'quarter', 'end_date', *([] if point else ['period', 'cumulative']), 'filing_date', 'currency']
+    filing = next((c for c in ('filing_date', 'f_ann_date', 'ann_date') if c in names), None)
+    keys = {'ts_code', 'end_date', 'cumulative', 'currency', 'curr_type', filing, *_of_kind(table, 'label')}
+    item = [c for c in primary_key if c.startswith('bz_')]   # 主营构成：每个项目各算各的
+    who = ['ts_code', *item]
+    values = [c for c in _columns(table) if c not in keys and c not in item]
+    head = ['ts_code', 'quarter', 'end_date', *([] if point else ['period', 'cumulative']),
+            *(['filing_date'] if filing else []), 'currency', *item]
 
     rows = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
     if rows.empty:
         return pd.DataFrame(columns=head + values)
-    if market == 'cn':
-        rows = rows.rename(columns={'f_ann_date': 'filing_date'})
+    rows = rows.rename(columns={filing: 'filing_date', 'curr_type': 'currency'})
+    rows = rows.assign(**{c: v for c, v in {'filing_date': pd.NaT, 'source': ''}.items() if c not in rows.columns})
+    if filing == 'f_ann_date':
         version = ['filing_date', 'ann_date', 'update_flag']
         rows = rows.sort_values(version, na_position='first').drop_duplicates(['ts_code', 'end_date'], keep='last')
     rows = rows.assign(**{c: pd.to_datetime(rows[c]) for c in ('end_date', 'filing_date')}, cumulative=pd.to_numeric(rows['cumulative']))
@@ -153,12 +255,12 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
             rows['filing_date'].fillna(filed.reindex(pd.MultiIndex.from_frame(rows[['ts_code', 'q']])).set_axis(rows.index))
         _to_latest(rows, kinds, later_factor(rows['ts_code'], day, market, 'AE'))
 
-    out = rows.sort_values('filled', ascending=False, kind='stable').drop_duplicates(['ts_code', 'q'])
+    out = rows.sort_values('filled', ascending=False, kind='stable').drop_duplicates([*who, 'q'])
     out = out.assign(a=out['q'] if point else out['q'] - (out['step'] - 1 if form == 'q' else out['slot']))
-    out = out[['ts_code', 'a', 'q', 'end_date', 'slot', 'step']].sort_values(['ts_code', 'q'], ignore_index=True)
+    out = out[[*who, 'a', 'q', 'end_date', 'slot', 'step']].sort_values(['ts_code', 'q', *item], ignore_index=True)
     out['filing_date'] = filed.reindex(pd.MultiIndex.from_frame(out[['ts_code', 'q']])).to_numpy()
 
-    parts = [_convert(_pick(out, rows[rows['currency'] == c], values, kinds, point), out, kinds, c, target, point)
+    parts = [_convert(_pick(out, rows[rows['currency'] == c], who, values, kinds, point), out, kinds, c, target, point)
              for c in rows['currency'].unique()]
     merged = pd.concat(parts).groupby(level=0).first()   # 各币种已换成同一种，合成一行
     out['quarter'] = [f'{q // 4}Q{q % 4 + 1}' for q in out['q']]
@@ -167,6 +269,22 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
     out['cumulative'], out['currency'] = int(form == 'ytd'), target
     keep = out['q'].between(first, last)
     return pd.concat([out[head], merged[values]], axis=1)[keep].reset_index(drop=True)
+
+
+def _as_stored(symbols, table, first, last, adjust, currency):
+    """一期只有一行、没有单期 / 累计之分的表(快报、财报日历)：照表返回，加 quarter"""
+    from qteasy import QT_DATA_SOURCE as ds
+    columns = _columns(table)
+    at = columns.index('end_date') + 1
+    head = [*columns[:at], 'quarter', *columns[at:]]
+    frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
+    if frame.empty:
+        return pd.DataFrame(columns=head)
+    frame, market = _to_dates(frame.reset_index(drop=True), table), _market(table)
+    frame['quarter'] = _target_quarter(frame, frame['end_date'], market, _income(symbols, market))
+    number = frame['quarter'].map(_quarter_number, na_action='ignore').astype(float)
+    frame = frame[~(number < first) & ~(number > last)]   # 刚上市还没有年报的定不了财季，quarter 空着，照样返回
+    return _standardise(frame[head].reset_index(drop=True), table, adjust, currency)
 
 
 def _locate(rows):
@@ -195,21 +313,21 @@ def _span(rows, money, market, point):
     return rows
 
 
-def _pick(out, rows, values, kinds, point):
-    """out 每行 [a, q] 这段的各列：每列取第一个有值的行"""
+def _pick(out, rows, who, values, kinds, point):
+    """out 每行 [a, q] 这段的各列：每列取第一个有值的行。who：代码，主营构成再加项目"""
     def first(columns, keys):
         return rows.groupby(keys)[columns].first().reindex(pd.MultiIndex.from_frame(out[keys])).set_axis(out.index)
 
-    got = first(values, ['ts_code', 'a', 'q'])
+    got = first(values, [*who, 'a', 'q'])
     if point:
         return got
     kind = {c: kinds.get(c, (None,))[0] for c in values}
     closing = [c for c in values if kind[c] == 'money_end' or kind[c] is None and not pd.api.types.is_numeric_dtype(rows[c])]
     opening = [c for c in values if kind[c] == 'money_begin']
     money = [c for c in values if kind[c] == 'money']
-    got[closing] = first(closing, ['ts_code', 'q'])    # 期末余额、文字：截止到这一季的任一行
-    got[opening] = first(opening, ['ts_code', 'a'])    # 期初余额：从同一季起的任一行
-    got[money] = _derive(rows, money).reindex(pd.MultiIndex.from_frame(out[['ts_code', 'a', 'q']])).set_axis(out.index)
+    got[closing] = first(closing, [*who, 'q'])    # 期末余额、文字：截止到这一季的任一行
+    got[opening] = first(opening, [*who, 'a'])    # 期初余额：从同一季起的任一行
+    got[money] = _derive(rows, who, money).reindex(pd.MultiIndex.from_frame(out[[*who, 'a', 'q']])).set_axis(out.index)
     return got
 
 
@@ -230,18 +348,18 @@ def _convert(got, out, kinds, source, target, point):
     return got
 
 
-def _derive(rows, money):
+def _derive(rows, who, money):
     """金额列补齐财年内各段 [a, q]：有正好这段的直接用；否则 [a−n, q] − [a−n, a−1]；否则 [a, m] + [m+1, q]。
     算出来的段还能再拿来算(三季累计 = 三个单季相加)，财年最多四季，三轮以内补完。"""
-    exact = rows.groupby(['ts_code', 'a', 'q'])[money].first()
-    seen = rows[['ts_code', 'q', 'slot']].drop_duplicates(['ts_code', 'q'])
+    exact = rows.groupby([*who, 'a', 'q'])[money].first()
+    seen = rows[[*who, 'q', 'slot']].drop_duplicates([*who, 'q'])
     seen = seen.loc[seen.index.repeat(seen['slot'] + 1)]
     seen['a'] = seen['q'] - seen.groupby(level=0).cumcount()
-    code, a, q = (seen[c].to_numpy() for c in ('ts_code', 'a', 'q'))
-    got = exact.reindex(pd.MultiIndex.from_arrays([code, a, q]))
+    code, a, q = [seen[c].to_numpy() for c in who], seen['a'].to_numpy(), seen['q'].to_numpy()
+    got = exact.reindex(pd.MultiIndex.from_arrays([*code, a, q]))
 
     def part(x, y):
-        return got.reindex(pd.MultiIndex.from_arrays([code, x, y])).to_numpy(dtype='float64')
+        return got.reindex(pd.MultiIndex.from_arrays([*code, x, y])).to_numpy(dtype='float64')
 
     for _ in range(3):
         found = got.to_numpy(dtype='float64')
@@ -251,6 +369,14 @@ def _derive(rows, money):
             found = np.where(np.isnan(found), part(a, a + n) + part(a + n + 1, q), found)
         got = pd.DataFrame(found, index=got.index, columns=got.columns)
     return got
+
+
+def _to_dates(frame, table):
+    """表定义里的日期列都转成 datetime"""
+    for column, dtype in zip(*get_built_in_table_schema(table)[:2]):
+        if dtype == 'date' and column in frame.columns:
+            frame[column] = pd.to_datetime(frame[column])
+    return frame
 
 
 def _to_base_unit(frame, kinds):
@@ -285,9 +411,11 @@ def _market(table: str) -> str:
 
 
 def _date_key(table: str) -> str:
-    """表的日期主键"""
+    """表的日期主键；主键里是报告期的，取数字的日期(AS_OF)"""
+    if table in AS_OF:
+        return AS_OF[table]
     _, _, primary_key, dtypes = get_built_in_table_schema(table)
-    return next(k for k, t in zip(primary_key, dtypes) if t == 'date')
+    return next(k for k, t in zip(primary_key, dtypes) if t in ('date', 'datetime'))
 
 
 def _check(table, tables, adjust, currency):
