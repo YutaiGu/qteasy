@@ -2851,6 +2851,24 @@ def annual_end_of(rows: pd.DataFrame, statements: pd.DataFrame) -> pd.Series:
     found = pd.Series(this_year.fillna(last_year).values, index=left['_row'].values)
     return pd.Series(found.reindex(np.arange(len(rows))).values, index=rows.index, dtype='datetime64[ns]')
 
+def forecast_annual_end(rows: pd.DataFrame, years: pd.DataFrame) -> pd.Series:
+    """annual_end_of 的预测版：预测期常比最后一个年报日还晚，这些期用公司最后的年报日(只取它的结账月)，不限远近。
+    rows 要有 ts_code、end_date(预测期截止日)，years 是年报日 ts_code、end_date(已披露的和全年预测的)，日期都是 datetime。"""
+    last = rows['ts_code'].map(years.groupby('ts_code')['end_date'].max())
+    return annual_end_of(rows, years.assign(period='Y', cumulative=1)).where(rows['end_date'] <= last, last)
+
+
+def forecast_period(end_date: pd.Series, annual_end: pd.Series) -> pd.Series:
+    """一家公司的单期预测有多长：源(FMP)只给结账日，不说是一季还是半年，看和前一期隔多远。
+    隔一个季度 = 'Q'，隔两个季度 = 'H'；第一期和其他间隔定不了，为 None。第几季不在这里定，读取时由 calendar_quarter 给。
+    逐期看，公司改了频率也跟得上；源中间漏一期时，漏掉后面那期会当成半年。要传全部历史，截断后第一期就没有前一期。"""
+    quarter = calendar_quarter(end_date, annual_end)
+    end = quarter.str[:4].astype(float) * 4 + quarter.str[5].astype(float)
+    known = np.sort(end.dropna().unique())
+    gap = end.map(pd.Series(np.diff(known), index=known[1:], dtype=float))
+    return pd.Series([{1: 'Q', 2: 'H'}.get(g) for g in gap], index=end_date.index, dtype=object)
+
+
 def later_factor(codes, dates, market: str, events: str, until=None) -> np.ndarray:
     """拆股因子：每行(代码, 日期 D)的 F(D, until]，until 不传 = 市场当地的今天(数据源常有未来除权日的脏数据，
     今天之后的事件不算：入库时今天 = 拉数日，读时 = 读的那天)；D 为空给 NaN。
@@ -2969,10 +2987,11 @@ def _empty_events(ratio: str) -> pd.DataFrame:
                          ratio: pd.Series(dtype='float64')})
 
 
-def to_currency(values, currency, dates, target: str) -> pd.Series:
+def to_currency(values, currency, dates, target: str, since=None) -> pd.Series:
     """金额折成 target 币种：所有换汇都经这里，不在别处乘汇率。
     汇率 = 各行 dates 当天(没有取之前最近一天) fx_daily 的收盘价，经美元交叉：{币种}USD ÷ {target}USD；同币种原样。
-    values、dates 等长；currency 为逐行的 Series 或一个字符串。币种为空、没有报价或早于报价起点的置空，不沿用原币。
+    给了 since(各行期间的第一天)就用 [since, dates] 的日均汇率(利润表、现金流量表)；报价起点晚于 since 的置空。
+    values、dates、since 等长；currency 为逐行的 Series 或一个字符串。币种为空、没有报价或早于报价起点的置空，不沿用原币。
     fx_daily 是进程内缓存表(database.CACHED_TABLES)，读一次整表，之后在内存里筛。"""
     from qteasy import QT_DATA_SOURCE as ds
     values = pd.to_numeric(pd.Series(values), errors='coerce').astype('float64')
@@ -2987,14 +3006,22 @@ def to_currency(values, currency, dates, target: str) -> pd.Series:
     curves = {code[:-3]: g.assign(trade_date=pd.to_datetime(g['trade_date'])).set_index('trade_date')['close'].astype(float).sort_index()
               for code, g in fx.groupby('ts_code')} if not fx.empty else {}
 
-    def usd(c, days):   # 每行 1 单位 c 值多少美元
-        if c == 'USD':
-            return np.ones(len(days))
-        curve = curves.get(c)
-        if curve is None or curve.empty:
-            return np.full(len(days), np.nan)
-        pos = curve.index.searchsorted(days, side='right') - 1
-        return np.where(pos >= 0, curve.to_numpy()[np.clip(pos, 0, None)], np.nan)
     for c, idx in currency[currency.isin(foreign)].groupby(currency).groups.items():
-        out[idx] = values[idx] * usd(c, dates[idx]) / usd(target, dates[idx])
+        sides = [k for k in (c, target) if k != 'USD']
+        if any(k not in curves for k in sides):
+            continue
+        both = pd.concat({k: curves[k] for k in sides}, axis=1).sort_index().ffill().dropna()
+        if both.empty:
+            continue
+        rate = both.get(c, 1.0) / both.get(target, 1.0)   # 每个报价日 1 单位 c 值多少 target
+        stop = rate.index.searchsorted(dates[idx], side='right')
+        if since is None:
+            used = np.where(stop > 0, rate.to_numpy()[np.clip(stop - 1, 0, None)], np.nan)
+        else:
+            first = pd.Series(pd.to_datetime(pd.Series(since)).values, index=values.index).dt.normalize()[idx]
+            begin = rate.index.searchsorted(first, side='left')
+            total = np.concatenate([[0.0], rate.to_numpy().cumsum()])
+            known = (first >= rate.index[0]).to_numpy() & (stop > begin)
+            used = np.where(known, (total[stop] - total[begin]) / np.where(known, stop - begin, 1), np.nan)
+        out[idx] = values[idx] * used
     return out

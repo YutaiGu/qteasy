@@ -46,6 +46,7 @@ class EstimateDatabase:
     一期怎么定按源给什么存，不自己算：FMP 源(美股、港股、A 股季度)只给目标期截止日，一期由 (target_date, cumulative)
     确定，cumulative 按 FMP 的 period(quarter 0、annual 1)；A 股 report_rc 给财年和期别，一期由
     (fiscal_year, target_period, cumulative) 确定，target_period 同 report_rc.period(Q1 / Q2 / Q3 / Y，全是年初累计)。
+    单期是一季还是半年记在 period：FMP 不说，下载时按全部返回里和前一期的间隔定(只有那时看得到全部历史)。
     和财报配对在读取时按截止日算，不存配对结果。金额为申报币种：IBES 行 currency 列是 IBES 给的；FMP 不给，美港 FMP 行为空，
     读取时用 fill_currency 按财报补(A 股恒为 CNY)；
     report_rc 只存尚未披露的期；FMP 源存期末日在下载日前 1 年内的全部期，已披露的(FMP 给发布前最后一版，冻结)
@@ -208,6 +209,7 @@ class UsEstimateDatabase(EstimateDatabase):
         'trade_date':           'date',     # 快照日(美东时区), 例: '2025-07-25'
         'target_date':          'date',     # 预测目标期截止日(FMP 的 date, 原样), 例: '2025-09-27'
         'cumulative':           'int',      # FMP period: quarter 记 0, annual 记 1
+        'period':               'varchar',  # 长短: Q 一季, H 半年, Y 全年; IBES 行按原文件的 FISCALP, FMP 行见 forecast_period, 定不了为空
         'currency':             'varchar',  # 币种, IBES 行为 IBES 给的 CURCODE, 例: 'USD' / 'TWD'; FMP 行为空(FMP 不给)
         'eps':                  'double',   # 每股, 均值, 例: 7.25
         'eps_high':             'double',   # 每股, 最高预测
@@ -253,10 +255,10 @@ class AFmpEstimateDatabase(UsEstimateDatabase):
 
 class GlobalEstimateDatabase(UsEstimateDatabase):
     """全球(美港 A 以外)的 FMP 预期：us_estimates 中 FMP 给的列，写入 global_estimates。
-    不存币种：FMP 不给；目标价、股息率、gps、split_factor 是别的源才有的。"""
+    不存期别、币种：FMP 不给；目标价、股息率、gps、split_factor 是别的源才有的。"""
     TABLE = 'global_estimates'
     SCHEMA = {k: v for k, v in UsEstimateDatabase.SCHEMA.items()
-              if k not in ('currency', 'target_price', 'dividend', 'gps', 'split_factor')}
+              if k not in ('period', 'currency', 'target_price', 'dividend', 'gps', 'split_factor')}
     COLUMNS = list(SCHEMA)
     COMPARE_KEYS = list(pd.Index(COLUMNS).difference(UsEstimateDatabase.PRIMARY_KEYS, sort=False))
 

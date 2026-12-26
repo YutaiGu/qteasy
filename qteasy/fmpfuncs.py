@@ -22,7 +22,7 @@ import pandas as pd
 from qteasy._arg_validators import QT_CONFIG
 from qteasy.__init__ import logger_core
 from qteasy.utilfuncs import is_market_trade_day, regulate_date_format, to_timezone_datetime, get_current_timezone_datetime, \
-    later_factor
+    forecast_annual_end, forecast_period, later_factor
 from qteasy import api_guard
 from qteasy.api_guard import guard, cached_request
 
@@ -779,7 +779,7 @@ def _fmp_estimates(ts_code: str, db, time_zone: str) -> pd.DataFrame:
     重算，不存。按已披露切在读取时做。接口按 page 翻到空页，limit 最大 1000；quarter 不在套餐内时跳过并警告，
     annual 照常。
     FMP 只给 date(各期结账日，未披露时是 12-30 / 03-30 这类近似日)，原样存 target_date；period=annual 记 cumulative 1，
-    quarter 记 0(半年报公司只有半年那两期)。不给期命名：和财报配对在读取时按截止日算。
+    quarter 记 0(半年报公司只有半年那两期)。单期是一季还是半年 FMP 不说，period 按全部返回里和前一期的间隔定(forecast_period)。
     FMP 对没人预测的指标填 0 而不是空：numAnalystsEps 为 0 时 eps/net_profit 置空，numAnalystsRevenue 为 0 时
     revenue 置空，两者都为 0 的整条丢弃。另有人数不为 0 但 eps 和 net_profit 同时为 0 的(如腾讯 2030 年度，25 人)，
     也是没有预测，同样置空。缺 date(主键)的记录是数据源自己的脏数据，丢弃并警告。
@@ -822,6 +822,10 @@ def _fmp_estimates(ts_code: str, db, time_zone: str) -> pd.DataFrame:
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {dirty.sum()} records without date')
         raw = raw[~dirty].reset_index(drop=True)
+    rows, annual = raw[['date']].set_axis(['end_date'], axis=1).assign(ts_code=ts_code), raw['_annual']
+    single = rows[~annual]
+    raw['period'] = 'Y'
+    raw.loc[~annual, 'period'] = forecast_period(single['end_date'], forecast_annual_end(single, rows[annual]))
     today = get_current_timezone_datetime(time_zone).normalize()                        # 下载日，按表所属市场
     raw = raw[raw['date'] > today - pd.DateOffset(years=1)].reset_index(drop=True)
     res = raw.rename(columns=fmp_map).assign(
@@ -914,8 +918,10 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     if dirty.any():
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {int(dirty.sum())} records not at a quarter end '
                       f'({sorted(set(raw.loc[dirty, "date"].dt.strftime("%Y-%m-%d")))[:5]})')
+    raw = raw[~dirty]
+    raw = raw.assign(period=forecast_period(raw['date'], raw['date'] + pd.offsets.YearEnd(0)))
     today = get_current_timezone_datetime('Asia/Shanghai').normalize()          # 下载日，按表所属市场
-    raw = raw[~dirty & (raw['date'] > today - pd.DateOffset(years=1))]
+    raw = raw[raw['date'] > today - pd.DateOffset(years=1)]
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
         trade_date=today,
