@@ -658,19 +658,22 @@ def _replace_universe(data_source, table, channel) -> set:
 
 def _delete_stale_rows(data_source, table, spec, kwargs, data, universe) -> int:
     """覆盖写入：这个任务的范围里，库里有、这次没下载到的行删掉。范围 = 代码(逐股任务是这一只，全市场任务是 universe)
-    × 日期主键在 [start, end] 内 × 上市日起(上市前的不追踪，写入时不写，这里也不删：代码被重用时那是老证券的行)。
+    × 日期主键在 [start, end] 内(按交易日的任务是那一天)
+    × 上市日起(上市前的不追踪，写入时不写，这里也不删：代码被重用时那是老证券的行)。
     前提：下载函数返回这个范围里数据源的全部行，接口出错报错、不返回空。"""
     from .datatables import get_built_in_table_schema
     _, _, primary_key, _ = get_built_in_table_schema(table)
-    code, date = primary_key
+    code, date = primary_key[:2]
     codes = [kwargs[spec.fill_arg_name]] if spec.fill_arg_type == 'table_index' else None
+    start, end = [kwargs[spec.fill_arg_name]] * 2 if spec.fill_arg_type == 'trade_date' else (kwargs.get('start'), kwargs.get('end'))
     local = data_source._drop_before_listing(table, data_source.read_table_data(
-        table, shares=codes, start=kwargs.get('start'), end=kwargs.get('end'), primary_key_in_index=False))
+        table, shares=codes, start=start, end=end, primary_key_in_index=False))
     if local.empty:
         return 0
     if codes is None:
         local = local[local[code].isin(universe)]
-    key = lambda df: pd.MultiIndex.from_arrays([df[code].astype(str), pd.to_datetime(df[date]).dt.normalize()])
+    key = lambda df: pd.MultiIndex.from_arrays([pd.to_datetime(df[k]).dt.normalize() if k == date else df[k].astype(str)
+                                                for k in primary_key])
     stale = local if data.empty else local[~key(local).isin(key(data))]
     if not stale.empty:
         warn(f'<{table}> {len(stale)} row(s) no longer at the source, deleted: '
@@ -879,7 +882,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
 
     # 2, 循环下载数据表
     from .data_channels import parse_data_fetch_args, fetch_batched_table_data, route_table_specs, \
-        channel_supports_table, set_full_flags
+        channel_supports_table, set_full_flags, move_renamed_codes
 
     table_filled = 0
     total_rows_written = 0
@@ -985,6 +988,7 @@ def refill_data_source(tables, *, channel=None, data_source=None, dtypes=None, f
             if full:   # 全量下载成功：下过的代码置 Y，全市场行为全部在池的代码
                 codes = {kw[spec.fill_arg_name] for kw in arg_list} if spec.fill_arg_type == 'table_index' else None
                 set_full_flags(table, channel, codes, data_source)
+            move_renamed_codes(table, data_source)   # 基本信息表：改了代码的证券，数据表里的行跟着改
             break  # 这一行下载成功
 
         table_filled += 1

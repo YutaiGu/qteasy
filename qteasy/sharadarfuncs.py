@@ -218,7 +218,7 @@ def us_basic_rows(snapshot: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---- us_stock_basic、hk_stock_basic 只记此刻的状态：一行 = 一只证券用某个代码的一段时间，主键(代码, 起始日)；同一只证券各行的现代码、上市日相同。
-# 改代码才分行，名称等属性就地覆盖。数据表按下载时的代码存、永不挪，读的时候按这张表拼(tools/database_api/kline.py)。
+# 改代码才分行，名称等属性就地覆盖。写回后数据表里旧代码的行改成新代码(data_channels.move_renamed_codes)，新代码再全量重拉。
 
 def _as_dates(rows: pd.DataFrame) -> pd.DataFrame:
     """起止日、上市日统一成 Timestamp(数据库读出来可能是 date)"""
@@ -655,27 +655,31 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
 
     只读本地真实原始价 us_stock_daily 和三张事件表，公式同 Sharadar 的复权价：
     拆股 r(拆后 ÷ 拆前)，分红和分拆价值 1 + 当天合计 ÷ 当天收盘，同一天相乘。非交易日的事件归到下一个交易日。
+    只写 [start, end] 的行，事件从 start 前最后一个有价格的日子之后读起(同 hk_stock_adj_factor)，周末、停牌期间除权、落到区间里的才不漏。
     本地第一天价格之前的事件不影响收益，不写；上市日(本地 us_stock_basic 现在的行)当天及之前的(上市前的股份转换)没有前收，也不写。
     """
     if ts_code is None:
         return pd.DataFrame()
     from qteasy import QT_DATA_SOURCE as ds
-    events = {table: ds.read_security_data(table, shares=ts_code, start=start, end=end, primary_key_in_index=False)
-              for table in ('us_split', 'us_dividend', 'us_spinoff')}
-    dates = [pd.to_datetime(df['ex_date']) for df in events.values() if not df.empty]
-    if not dates:   # 日更时绝大多数股票区间里没有事件，价格都不用读
-        return pd.DataFrame()
-    first = min(d.min() for d in dates)
 
     def closes(since):
         raw = ds.read_security_data('us_stock_daily', shares=ts_code, start=since, end='21001231',
                                     primary_key_in_index=False)
+        if raw.empty:   # 这段没有价格(停牌、新上市)：读出的空表没有列
+            return pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
         return raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).set_index('trade_date')['close'].sort_index()
-    # 只读最早事件前几天起的价格(跨过周末)；那几天没价格(停牌、新上市)时才读全段，才知道本地第一天，结果与读全段相同
-    close = closes((first - pd.Timedelta(days=7)).strftime('%Y%m%d'))
-    if close.empty or close.index[0] > first:
+    begin = pd.Timestamp(start) if start else pd.Timestamp.min
+    # 只读 start 前几天起的价格(跨过周末)；那几天没价格(长停牌、新上市)时才读全段，才知道 start 前最后一个有价格的日子
+    close = closes((begin - pd.Timedelta(days=7)).strftime('%Y%m%d')) if start else closes('19000101')
+    if start and not (close.index < begin).any():
         close = closes('19000101')
     if close.empty:
+        return pd.DataFrame()
+    before = close.index[close.index < begin]
+    since = (before[-1] + pd.Timedelta(days=1)).strftime('%Y%m%d') if len(before) else '19000101'
+    events = {table: ds.read_security_data(table, shares=ts_code, start=since, end=end, primary_key_in_index=False)
+              for table in ('us_split', 'us_dividend', 'us_spinoff')}
+    if all(df.empty for df in events.values()):
         return pd.DataFrame()
     basic = ds.read_security_data('us_stock_basic', shares=ts_code, primary_key_in_index=False)
     listed = pd.to_datetime(basic.loc[basic['end_date'].isna(), 'list_date']).max() if not basic.empty else pd.NaT
@@ -699,6 +703,7 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None)
         if not (d > 0 and close[t] > 0):
             continue
         ratio[t] = ratio.get(t, 1.0) * (1 + d / close[t])
+    ratio = {t: r for t, r in ratio.items() if t >= begin}
     if not ratio:
         return pd.DataFrame()
     res = pd.DataFrame(sorted(ratio.items()), columns=['trade_date', 'adj_ratio'])
@@ -743,11 +748,15 @@ def us_stock_conv_factor_latest(start: str = None, end: str = None) -> pd.DataFr
 
 def us_stock_adj_factor_latest(start: str = None, end: str = None) -> pd.DataFrame:
     """日更：事件表这次写了谁就重算谁。us_split 往前同步了 EVENT_LOOKBACK_DAYS 天，这期间有拆股的从那天起重算；
-    分红、分拆在本次窗口 [start, end] 里有事件的按本次窗口。全量直接报错，整张清单退到逐股行(全部股票)。"""
+    分红、分拆在本次窗口 [start, end] 里有事件的按本次窗口；窗口里本地已有行的也重算：窗口前非交易日的事件归到窗口里，名单里没有它。
+    全量直接报错，整张清单退到逐股行(全部股票)。"""
     if api_guard.is_full():
         raise RuntimeError('us_stock_adj_factor_latest is for daily updates, a full download goes per stock')
     split_start = (pd.Timestamp(start) - pd.Timedelta(days=EVENT_LOOKBACK_DAYS)).strftime('%Y%m%d')
     split = _window_codes(('split',), split_start, end)
-    cash = _window_codes(('dividend', 'spinoff', 'spinoffdividend'), start, end) - split
+    from qteasy import QT_DATA_SOURCE
+    local = QT_DATA_SOURCE.read_table_data('us_stock_adj_factor', start=start, end=end, primary_key_in_index=False)
+    stored = set(local['ts_code']) & set(_local_codes().values()) if not local.empty else set()
+    cash = (_window_codes(('dividend', 'spinoff', 'spinoffdividend'), start, end) | stored) - split
     return _factor_rows('us_stock_adj_factor', [{'ts_code': c, 'start': split_start, 'end': end} for c in sorted(split)] +
                         [{'ts_code': c, 'start': start, 'end': end} for c in sorted(cash)])

@@ -1554,6 +1554,33 @@ def set_full_flags(table: str, channel: str, codes, data_source) -> None:
         data_source.update_table_data(basic, rows.assign(**{column: 'Y'}), merge_type='update')
 
 
+def move_renamed_codes(basic: str, data_source) -> None:
+    """ 证券改了代码，它在所有数据表里旧代码下的行都改到现代码下。只看多行基本信息表现在的记录，搬过的不再搬，没搬成的下次补上；
+    basic 不是多行基本信息表时不做。只搬这只证券用旧代码的那段：上市日起，到下一只用这个代码的证券上市前。
+    所有表在一个事务里，出错全部退回。"""
+    from . import logger_core
+    from .datatables import TABLE_MASTERS, get_built_in_table_schema, table_is_basics
+    if not table_is_basics(basic) or 'cur_code' not in get_built_in_table_schema(basic)[0]:
+        return
+    rows = data_source.read_table_data(basic, primary_key_in_index=False)
+    if rows.empty:
+        return
+    rows['list_date'] = pd.to_datetime(rows['list_date'])
+    renamed = rows.loc[rows['ts_code'] != rows['cur_code'], ['ts_code', 'cur_code', 'list_date']].drop_duplicates()
+    if renamed.empty:
+        return
+    tables = [t for t in TABLE_MASTERS if data_source._security_basic(t) == basic]
+
+    def move():
+        for old, new, listed in renamed.itertuples(index=False, name=None):
+            later = rows.loc[(rows['ts_code'] == old) & (rows['list_date'] > listed), 'list_date']
+            end = None if later.empty else later.min()
+            moved = {t: data_source.change_table_code(t, old, new, listed, end) for t in tables}
+            if any(moved.values()):
+                logger_core.warning(f'<{basic}> {old} changed its code to {new}, rows moved: { {t: n for t, n in moved.items() if n} }')
+    data_source.db_run_in_transaction(move)
+
+
 @lru_cache(maxsize=4)
 def get_api_map(channel: str) -> pd.DataFrame:
     """ 获取指定金融数据API的MAP表

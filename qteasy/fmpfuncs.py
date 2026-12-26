@@ -662,7 +662,8 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
         股数 × r   → 真拆股，乘 r
         股数不变   → 分拆、价格没被调，乘 r
         股数 × 1/r → 分拆、价格已被 FMP 往回除，不乘(不写行)
-    没有股数可比的(2021-10 以前、次要类别)一律乘 r。非交易日的事件归到下一个交易日；前收取不到的分红不写，下次再来。
+    没有股数可比的(2021-10 以前、次要类别)一律乘 r。非交易日的事件归到下一个交易日，所以事件从 start 前最后一个有价格的日子之后读起，
+    只写 [start, end] 的行；前收取不到的分红不写，下次再来。
     表名可换，ETF 用自己的三张表、indicator=None(没有分拆，不用分辨)。
     """
     if ts_code is None:
@@ -679,22 +680,27 @@ def us_stock_adj_factor(ts_code: str = None, start: str = None, end: str = None,
               .pipe(pd.to_numeric, errors='coerce').dropna().sort_index()) if not shares.empty \
               else pd.Series(dtype='float64', index=pd.DatetimeIndex([]))
 
+    begin = pd.Timestamp(start) if start else pd.Timestamp.min
+    before = close.index[close.index < begin]
+    since = (before[-1] + pd.Timedelta(days=1)).strftime('%Y-%m-%d') if len(before) else start
+
     def on_day(dates):  # 非交易日的事件归到下一个交易日
         pos = close.index.searchsorted(pd.to_datetime(dates))
         return close.index[pos.clip(max=len(close) - 1)]
     ratio = {}
-    spl = ds.read_security_data(split, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    spl = ds.read_security_data(split, shares=ts_code, start=since, end=end, primary_key_in_index=False)
     for t, r in zip(on_day(spl['ex_date']), spl['numerator'] / spl['denominator']) if not spl.empty else []:
         before, after = shares[shares.index < t], shares[shares.index >= t]
         if len(before) and len(after) and abs(after.iloc[0] / before.iloc[-1] * r - 1) < 0.02:
             continue  # 分拆且价格已被往回除
         ratio[t] = ratio.get(t, 1.0) * r
-    div = ds.read_security_data(dividend, shares=ts_code, start=start, end=end, primary_key_in_index=False)
+    div = ds.read_security_data(dividend, shares=ts_code, start=since, end=end, primary_key_in_index=False)
     for t, d in (div.groupby(on_day(div['ex_date']))['cash_div_tax'].sum().items() if not div.empty else []):
         i = close.index.get_loc(t)
         if i == 0 or not close.iloc[i - 1] > d > 0:
             continue
         ratio[t] = ratio.get(t, 1.0) * close.iloc[i - 1] / (close.iloc[i - 1] - d)
+    ratio = {t: r for t, r in ratio.items() if t >= begin}
     if not ratio:
         return pd.DataFrame()
     res = pd.DataFrame(sorted(ratio.items()), columns=['trade_date', 'adj_ratio'])

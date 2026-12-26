@@ -2025,6 +2025,26 @@ class DataSource:
 
         return rows_affected
 
+    def change_table_code(self, table, old, new, start, end=None) -> int:
+        """ 把数据表里 old 代码在 [start, end) 的行改到 new 代码下(证券改代码时用)，返回改了多少行。end 为空不限。只支持 db 数据源。
+        old 下没有行时不做；new 下从 start 起已有行就报错，分不清是谁的。"""
+        if self.source_type != 'db':
+            raise RuntimeError('change_table_code only works for db data source')
+        if not self._db_table_exists(table):
+            return 0
+        _, _, primary_key, pk_dtypes = get_built_in_table_schema(table)
+        time = next(k for k, t in zip(primary_key, pk_dtypes) if t in ('date', 'datetime'))
+        where, span = f'WHERE `ts_code` = %s AND `{time}` >= %s', (old, start)
+        if end is not None:
+            where, span = f'{where} AND `{time}` < %s', (old, start, end)
+        if not self._db_execute_one(f'SELECT 1 FROM `{table}` {where} LIMIT 1', span):
+            return 0
+        if self._db_execute_one(f'SELECT 1 FROM `{table}` WHERE `ts_code` = %s AND `{time}` >= %s LIMIT 1', (new, start)):
+            raise RuntimeError(f'can not change {old} to {new} in {table}: both have rows since {start:%Y-%m-%d}')
+        rows_affected = self._db_execute_one(f'UPDATE `{table}` SET `ts_code` = %s {where}', (new, *span), fetch_and_return=False)
+        self._cache_update(table)   # 改完了：缓存作废
+        return rows_affected
+
     def delete_table_rows(self, table, keys: pd.DataFrame) -> int:
         """ 按主键删除数据表里的行(覆盖写入用)。keys 的列是表的全部主键列，一行一条。只支持 db 数据源。"""
         if keys.empty:
