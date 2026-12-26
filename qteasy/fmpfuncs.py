@@ -919,7 +919,6 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
         warnings.warn(f'FMP analyst-estimates {ts_code}: dropped {int(dirty.sum())} records not at a quarter end '
                       f'({sorted(set(raw.loc[dirty, "date"].dt.strftime("%Y-%m-%d")))[:5]})')
     raw = raw[~dirty]
-    raw = raw.assign(period=forecast_period(raw['date'], raw['date'] + pd.offsets.YearEnd(0)))
     today = get_current_timezone_datetime('Asia/Shanghai').normalize()          # 下载日，按表所属市场
     raw = raw[raw['date'] > today - pd.DateOffset(years=1)]
     res = raw.rename(columns=fmp_map).assign(
@@ -927,6 +926,7 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
         trade_date=today,
         target_date=raw['date'],
         cumulative=0,
+        period='Q',      # A 股都出季报，单期就是一季；FMP 常漏期，不能看间隔
         currency='CNY',
     ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
