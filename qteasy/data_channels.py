@@ -2361,7 +2361,9 @@ FMP_API_MAP = {
     'global_estimates':  # [已审 20261012] 同 us_estimates
         ['global_estimates', 'ts_code', 'table_index', 'global_stock_basic', '', 'C', ''],
 
-    'estimates_fmp':  # [已审 20261007] 与 us_estimates 同一个接口，只取 quarter
+    'estimates_fmp':  # [已审 20261227] 函数内串两个接口，等价于两行：
+        # analyst-estimates  ['ts_code', 'table_index', 'stock_basic', '', 'C', '']：与 us_estimates 同一个接口，只取 quarter
+        # income-statement   ['ts_code', 'table_index', 'stock_basic', '', 'C', '']：与 us_income 同一个接口；limit=1 返回最新一期(实测)
         ['estimates_fmp', 'ts_code', 'table_index', 'stock_basic', '', 'C', ''],
 
     'us_income':

@@ -48,7 +48,7 @@ class EstimateDatabase:
     (fiscal_year, target_period, cumulative) 确定，target_period 同 report_rc.period(Q1 / Q2 / Q3 / Y，全是年初累计)。
     单期是一季还是半年记在 period：FMP 不说，下载时按全部返回里和前一期的间隔定(只有那时看得到全部历史)。
     和财报配对在读取时按截止日算，不存配对结果。金额为申报币种：IBES 行 currency 列是 IBES 给的；FMP 不给，美港 FMP 行为空，
-    读取时用 fill_currency 按财报补(A 股恒为 CNY)；
+    读取时用 fill_currency 按财报补；A 股的 FMP 行下载时按 FMP 财报的币种存，report_rc 恒为 CNY；
     report_rc 只存尚未披露的期；FMP 源存期末日在下载日前 1 年内的全部期，已披露的(FMP 给发布前最后一版，冻结)
     也存，按已披露切在读取时做。report_rc 相对上一版变动 >1% 才写一条；FMP 源任一列有任何变化就写一条。
 

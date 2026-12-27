@@ -877,7 +877,9 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     """A 股的 FMP 季度预期快照，只取 quarter：年度共识用 tushare report_rc 加权算的 estimates，FMP 人数少得多；
     季度 tushare 几乎没有，FMP 的作补充。写入 estimates_fmp，经 changelog 只留相对库内上一版有变化的行。
 
-    FMP 代码：.SH → .SS，.SZ 不变；入库仍用 tushare 代码。币种恒为 CNY。只留期末日在下载日前 1 年内的期，
+    FMP 代码：.SH → .SS，.SZ 不变；入库仍用 tushare 代码。预期接口不给币种，取 FMP 最新一期财报的 reportedCurrency
+    (预测与 FMP 的财报同币种；中芯、华虹、百济神州是 USD，本地 income 是 tushare 的，恒为 CNY，看不出)，没有财报的留空并警告。
+    只留期末日在下载日前 1 年内的期，
     规则同 _fmp_estimates(已披露的也存，按已披露切在读取时做)，不读本地财报。接口按 page 翻到空页，limit 最大 1000。
     date 是结账日，原样存 target_date；FMP 的季度预测是单季，cumulative 0。A 股法定按季末结账，结账月不是 3 / 6 / 9 / 12 的
     是 FMP 自己给错的，丢弃并警告。没人预测的指标 FMP 填 0：按人数为 0、或 eps 与 net_profit 同时为 0 置空，两个人数都为 0 整条丢弃；
@@ -921,13 +923,20 @@ def estimates_fmp(ts_code: str = None, **_) -> pd.DataFrame:
     raw = raw[~dirty]
     today = get_current_timezone_datetime('Asia/Shanghai').normalize()          # 下载日，按表所属市场
     raw = raw[raw['date'] > today - pd.DateOffset(years=1)]
+    if raw.empty:
+        return pd.DataFrame(columns=db.COLUMNS)
+    report = guard('income-statement', dict(ts_code=symbol), lambda ts_code:
+                   _fmp_get('income-statement', symbol=ts_code, period='quarter', limit=1))
+    currency = report[0]['reportedCurrency'] if report else None
+    if not currency:
+        warnings.warn(f'FMP income-statement {ts_code}: no reported currency, currency of its estimates left empty')
     res = raw.rename(columns=fmp_map).assign(
         ts_code=ts_code,
         trade_date=today,
         target_date=raw['date'],
         cumulative=0,
         period='Q',      # A 股都出季报，单期就是一季；FMP 常漏期，不能看间隔
-        currency='CNY',
+        currency=currency,
     ).reindex(columns=db.COLUMNS)
     for col, dt in db.SCHEMA.items():
         if dt == 'date':
