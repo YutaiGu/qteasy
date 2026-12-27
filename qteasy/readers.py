@@ -202,15 +202,18 @@ def _standardise(frame, table, adjust, currency):
     return frame
 
 
-def statements(symbols, table, start=None, end=None, form='q', adjust='original', currency=None) -> pd.DataFrame:
+def statements(symbols, table, start=None, end=None, form='q', adjust='original', currency=None, version='latest') -> pd.DataFrame:
     """三大报表和其他按报告期存的表：一张表、几只证券，每家公司每个财季一行，来源已合并。主营构成每个财季每个项目一行。
     symbols：代码或代码列表；start/end：日历季度 'YYYYQn'(Compustat 规则，见 calendar_quarter)，两端包含，可只给一头；整段历史都读出来算好，最后才按它截。
     form：'q' 单期(这一季；只出半年报的公司是这半年)；'ytd' 财年初累计到这一季。资产负债表是期末数，不分。
     adjust：'original' 披露时的值；'latest' 股数 × F、每股 ÷ F，按之后的拆股、配股换到今天。
     currency：不传为市场币种(CNY / HKD / USD)。金额、每股按期间日均汇率换，期末、期初余额按当天汇率；没有汇率的置空。
+    version：'latest' 每季一行，最新修订的一版；'all' 改过的季多给一行原版，多一列 version：'only' 没改过，'first' 原版(最早披露的)，
+    'latest' 新版；filing_date 是各自的披露日。不同版本的数不相减：披露这一期时上一期已经改过的列，原版没有这一季的单季，留空。
+    披露日不同才算两版；同一天的多行是来源自己的更正，取最后一行。只有 A 股三大报表存了旧版本，其他表传 'all' 报错。
 
     财季只由 annual_end_of → calendar_quarter 定，不看期别标签。一季的多行(来源、币种、单期 / 累计各不同)按列取值：
-    1. 每列取第一个有值的行；A 股同一期只用最新修订的那一版。
+    1. 每列取第一个有值的行；A 股同一期只用同一版。
     2. 金额没有正好这段的，用累计相减，再没有用各段相加；缺一段就留空。每股、股数、比率不能加减，没有就留空。
     年就是 quarter 的前 4 位；不给公司财年，来源写的年份各说各的(理杏仁统一平移过，FMP 有的公司标错)。
     返回 quarter(日历季度)、period(标识，公司财年里的哪一段，和 cumulative 一起看：Q3 + 0 单独一季，Q3 + 1 前三季，Q4 + 1 全年；不是财季)、
@@ -221,31 +224,56 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
     _check(table, STATEMENT_TABLES, adjust, currency)
     if form not in ('q', 'ytd'):
         raise ValueError(f"form 只能是 'q' 或 'ytd'：{form}")
+    if version not in ('latest', 'all'):
+        raise ValueError(f"version 只能是 'latest' 或 'all'：{version}")
     first, last = _quarter_number(start or '1900Q1'), _quarter_number(end or '2100Q4')
-    names, _, primary_key, _ = get_built_in_table_schema(table)
+    names = get_built_in_table_schema(table)[0]
+    if version == 'all' and 'f_ann_date' not in names:
+        raise ValueError(f'{table} 没有存旧版本')
     if 'cumulative' not in names:
         return _as_stored(symbols, table, first, last, adjust, currency)
     from qteasy import QT_DATA_SOURCE as ds
+    filing, head, values = _layout(table)
+    rows = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
+    if rows.empty:
+        return pd.DataFrame(columns=head + values + (['version'] if version == 'all' else []))
+    rows = rows.rename(columns={filing: 'filing_date', 'curr_type': 'currency'})
+    rows = rows.assign(**{c: v for c, v in {'filing_date': pd.NaT, 'source': ''}.items() if c not in rows.columns})
+    rows = rows.assign(**{c: pd.to_datetime(rows[c]) for c in ('end_date', 'filing_date')}, cumulative=pd.to_numeric(rows['cumulative']))
+    how = (table, form, adjust, currency, first, last)
+    if filing != 'f_ann_date':
+        return _by_quarter(rows, *how)
+    period = ['ts_code', 'end_date']
+    rows = rows.sort_values(['filing_date', 'ann_date', 'update_flag'], na_position='first')
+    rows = rows.drop_duplicates([*period, 'filing_date'], keep='last')
+    latest = _by_quarter(rows.drop_duplicates(period, keep='last'), *how)
+    if version == 'latest':
+        return latest
+    original = _by_quarter(rows.drop_duplicates(period, keep='first'), *how, versions=rows)
+    same = (original[values].eq(latest[values]) | original[values].isna() & latest[values].isna()).all(axis=1)
+    both = [original.assign(version=np.where(same, 'only', 'first')), latest[~same].assign(version='latest')]
+    return pd.concat(both).sort_values(['ts_code', 'quarter'], kind='stable', ignore_index=True)
+
+
+def _layout(table):
+    """按报告期存的表：披露日的列名，返回时前面的标识列、后面的数值列"""
+    names, _, primary_key, _ = get_built_in_table_schema(table)
+    filing = next((c for c in ('filing_date', 'f_ann_date', 'ann_date') if c in names), None)
+    keys = {'ts_code', 'end_date', 'cumulative', 'currency', 'curr_type', filing, *_of_kind(table, 'label')}
+    item = [c for c in primary_key if c.startswith('bz_')]
+    head = ['ts_code', 'quarter', 'end_date', *([] if table.endswith('balance') else ['period', 'cumulative']),
+            *(['filing_date'] if filing else []), 'currency', *item]
+    return filing, head, [c for c in _columns(table) if c not in keys and c not in item]
+
+
+def _by_quarter(rows, table, form, adjust, currency, first, last, versions=None):
+    """原始行 → 每家公司每季一行(statements 的 1、2 两条)。versions：算原版时传全部版本，跨版本的单季留空"""
     market, point = _market(table), table.endswith('balance')
     target = currency or MARKET_CURRENCY[market]
     kinds = get_table_kinds(table)
-    filing = next((c for c in ('filing_date', 'f_ann_date', 'ann_date') if c in names), None)
-    keys = {'ts_code', 'end_date', 'cumulative', 'currency', 'curr_type', filing, *_of_kind(table, 'label')}
-    item = [c for c in primary_key if c.startswith('bz_')]   # 主营构成：每个项目各算各的
+    _, head, values = _layout(table)
+    item = [c for c in head if c.startswith('bz_')]   # 主营构成：每个项目各算各的
     who = ['ts_code', *item]
-    values = [c for c in _columns(table) if c not in keys and c not in item]
-    head = ['ts_code', 'quarter', 'end_date', *([] if point else ['period', 'cumulative']),
-            *(['filing_date'] if filing else []), 'currency', *item]
-
-    rows = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
-    if rows.empty:
-        return pd.DataFrame(columns=head + values)
-    rows = rows.rename(columns={filing: 'filing_date', 'curr_type': 'currency'})
-    rows = rows.assign(**{c: v for c, v in {'filing_date': pd.NaT, 'source': ''}.items() if c not in rows.columns})
-    if filing == 'f_ann_date':
-        version = ['filing_date', 'ann_date', 'update_flag']
-        rows = rows.sort_values(version, na_position='first').drop_duplicates(['ts_code', 'end_date'], keep='last')
-    rows = rows.assign(**{c: pd.to_datetime(rows[c]) for c in ('end_date', 'filing_date')}, cumulative=pd.to_numeric(rows['cumulative']))
     rows = _locate(rows.reset_index(drop=True))
     _to_base_unit(rows, kinds)
     rows = _span(rows, [c for c in values if kinds.get(c, ('',))[0] == 'money'], market, point)
@@ -263,6 +291,9 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
     parts = [_convert(_pick(out, rows[rows['currency'] == c], who, values, kinds, point), out, kinds, c, target, point)
              for c in rows['currency'].unique()]
     merged = pd.concat(parts).groupby(level=0).first()   # 各币种已换成同一种，合成一行
+    if versions is not None and form == 'q' and not point:
+        money = [c for c in values if kinds.get(c, ('',))[0] == 'money']
+        merged[money] = merged[money].mask(_mixed(out, versions, money))
     out['quarter'] = [f'{q // 4}Q{q % 4 + 1}' for q in out['q']]
     half = out['step'].eq(2) & (form == 'q')
     out['period'] = np.where(half, 'H' + (out['slot'] // 2 + 1).astype(str), 'Q' + (out['slot'] + 1).astype(str))
@@ -329,6 +360,22 @@ def _pick(out, rows, who, values, kinds, point):
     got[opening] = first(opening, [*who, 'a'])    # 期初余额：从同一季起的任一行
     got[money] = _derive(rows, who, money).reindex(pd.MultiIndex.from_frame(out[[*who, 'a', 'q']])).set_axis(out.index)
     return got
+
+
+def _mixed(out, versions, money):
+    """原版单季 = 这一期累计 − 上一期累计。披露这一期时，上一期的某列已经改成别的数，或上一期最早的一版还没披露：
+    两个数不是同一版，这一格为 True。versions：每期的全部版本，按披露先后排好。"""
+    later = out[out['slot'] >= out['step']]
+    before = pd.DataFrame({'ts_code': later['ts_code'], 'seen': later['filing_date'], 'row': later.index,
+                           'end_date': [day - pd.offsets.MonthEnd(3 * n) for day, n in zip(later['end_date'], later['step'])]})
+    versions = versions[['ts_code', 'end_date', 'filing_date', *money]].assign(**versions[money].apply(pd.to_numeric, errors='coerce'))
+    first = versions.groupby(['ts_code', 'end_date'])[['filing_date', *money]].transform('first')
+    changed = versions[money].ne(first[money]) & versions[money].notna() & first[money].notna()
+    pairs = before.merge(versions[['ts_code', 'end_date', 'filing_date']].assign(first=first['filing_date'], at=versions.index),
+                         on=['ts_code', 'end_date'])
+    mixed = changed.loc[pairs['at']].to_numpy() & (pairs['filing_date'] <= pairs['seen']).to_numpy()[:, None]
+    mixed |= (pairs['first'] > pairs['seen']).to_numpy()[:, None]
+    return pd.DataFrame(mixed, columns=money).groupby(pairs['row'].to_numpy()).any().reindex(out.index, fill_value=False)
 
 
 def _convert(got, out, kinds, source, target, point):
