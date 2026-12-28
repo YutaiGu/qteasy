@@ -466,52 +466,17 @@ def new_share(start: str = None,
 
 
 # New, 个股资金流向!
-def moneyflow(ts_code: str = None,
-              trade_date: str = None,
-              start: str = None,
-              end: str = None) -> pd.DataFrame:
-    """ 获取个股资金流向数据
-
-    Parameters
-    ----------
-    ts_code: str, 股票代码
-    trade_date: str, 交易日期
-    start: 记录开始日期
-    end: 记录结束日期
-
-    Returns
-    -------
-    pd.DataFrame
-        column          type    default     description
-        ts_code	        str	    Y	        TS代码
-        trade_date	    str	    Y	        交易日期
-        buy_sm_vol	    int	    Y	        小单买入量（手）
-        buy_sm_amount	float	Y	        小单买入金额（万元）
-        sell_sm_vol	    int	    Y	        小单卖出量（手）
-        sell_sm_amount	float	Y	        小单卖出金额（万元）
-        buy_md_vol	    int	    Y	        中单买入量（手）
-        buy_md_amount	float	Y	        中单买入金额（万元）
-        sell_md_vol	    int	    Y	        中单卖出量（手）
-        sell_md_amount	float	Y	        中单卖出金额（万元）
-        buy_lg_vol	    int	    Y	        大单买入量（手）
-        buy_lg_amount	float	Y	        大单买入金额（万元）
-        sell_lg_vol	    int	    Y	        大单卖出量（手）
-        sell_lg_amount	float	Y	        大单卖出金额（万元）
-        buy_elg_vol	    int	    Y	        特大单买入量（手）
-        buy_elg_amount	float	Y	        特大单买入金额（万元）
-        sell_elg_vol	int	    Y	        特大单卖出量（手）
-        sell_elg_amount	float	Y	        特大单卖出金额（万元）
-        net_mf_vol	    int	    Y	        净流入量（手）
-        net_mf_amount	float	Y	        净流入额（万元）
-    """
+def moneyflow(ts_code: str = None, trade_date: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """A 股个股资金流向：全市场单日翻页取全，其余按日期范围"""
+    fields = ('ts_code,trade_date,buy_sm_vol,buy_sm_amount,sell_sm_vol,sell_sm_amount,buy_md_vol,buy_md_amount,'
+              'sell_md_vol,sell_md_amount,buy_lg_vol,buy_lg_amount,sell_lg_vol,sell_lg_amount,'
+              'buy_elg_vol,buy_elg_amount,sell_elg_vol,sell_elg_amount,net_mf_vol,net_mf_amount')
+    if trade_date and not ts_code:
+        return _all_pages('moneyflow', dict(trade_date=trade_date), fields)
     pro = ts.pro_api()
-    res = guard('moneyflow', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
-                lambda ts_code, trade_date, start, end:
-                pro.moneyflow(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end))
-    logger_core.info(f'downloaded {len(res)} rows of data from tushare'
-                     f' table money_flow with ts_code={ts_code}, trade_date={trade_date}'
-                     f'start_date={start}, end_date={end}')
-    return res
+    return guard('moneyflow', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
+                 lambda ts_code, trade_date, start, end:
+                 pro.moneyflow(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end, fields=fields))
 
 
 # New, 涨跌停价格!

@@ -1721,8 +1721,8 @@ TUSHARE_API_MAP = {
     'new_share':
         ['new_share', 'none', 'none', 'none', '', 'Y', '200'],
 
-    'money_flow':
-        ['moneyflow', 'trade_date', 'trade_date', '20000101', '', '', ''],
+    'money_flow':  # [已审 20261228] 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
+        ['moneyflow', 'trade_date', 'trade_date', '20070104', '', 'C', ''],
 
     'stock_limit':  # [已审 20261227] 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
         ['stk_limit', 'trade_date', 'trade_date', '20070104', '', 'C', ''],

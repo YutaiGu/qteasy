@@ -890,19 +890,22 @@ TABLE_SCHEMA = {
          'prime_keys':  [0]
          },
 
-    'money_flow':  # New, 个股资金流向!
+    'money_flow':  # 个股资金流向：按每笔成交额分档，小单 5 万元以下、中单 5–20 万、大单 20–100 万、特大单 100 万以上
         {'columns':     ["ts_code", "trade_date", "buy_sm_vol", "buy_sm_amount", "sell_sm_vol", "sell_sm_amount",
                          "buy_md_vol", "buy_md_amount", "sell_md_vol", "sell_md_amount", "buy_lg_vol", "buy_lg_amount",
                          "sell_lg_vol", "sell_lg_amount", "buy_elg_vol", "buy_elg_amount", "sell_elg_vol",
                          "sell_elg_amount", "net_mf_vol", "net_mf_amount"],
-         'dtypes':      ["varchar(10)", "date", "int", "float", "int", "float",
-                         "int", "float", "int", "float", "int", "float",
-                         "int", "float", "int", "float", "int",
-                         "float", "int", "float"],
+         'dtypes':      ["varchar(20)", "date", "int", "double", "int", "double",
+                         "int", "double", "int", "double", "int", "double",
+                         "int", "double", "int", "double", "int",
+                         "double", "int", "double"],
          'remarks':     ["证券代码", "交易日期", "小单买入量（手）", "小单买入金额（万元）", "小单卖出量（手）", "小单卖出金额（万元）",
                          "中单买入量（手）", "中单买入金额（万元）", "中单卖出量（手）", "中单卖出金额（万元）", "大单买入量（手）", "大单买入金额（万元）",
                          "大单卖出量（手）", "大单卖出金额（万元）", "特大单买入量（手）", "特大单买入金额（万元）", "特大单卖出量（手）",
                          "特大单卖出金额（万元）", "净流入量（手）", "净流入额（万元）"],
+         'kinds':       {f'{side}_{size}_{what}': kind for side in ('buy', 'sell') for size in ('sm', 'md', 'lg', 'elg')
+                         for what, kind in (('vol', ('share', 100)), ('amount', ('money', 1e4)))}
+                        | {'net_mf_vol': ('share', 100), 'net_mf_amount': ('money', 1e4)},
          'prime_keys':  [0, 1]
          },
 

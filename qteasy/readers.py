@@ -11,7 +11,7 @@ from qteasy.utilfuncs import annual_end_of, calendar_quarter, forecast_annual_en
 
 FIRST, LAST = '19000101', '21001231'
 MARKET_CURRENCY = {'cn': 'CNY', 'hk': 'HKD', 'us': 'USD', 'us_fund': 'USD'}
-EVENT_TABLES = ['stock_indicator', 'hk_stock_indicator', 'us_stock_indicator', 'holder_number', 'stock_limit', 'stock_names',
+EVENT_TABLES = ['stock_indicator', 'hk_stock_indicator', 'us_stock_indicator', 'holder_number', 'stock_limit', 'money_flow', 'stock_names',
                 'split', 'dividend', 'allotment', 'equity_change',
                 'hk_split', 'hk_dividend', 'hk_allotment', 'hk_spinoff', 'hk_equity_change',
                 'us_split', 'us_dividend', 'us_spinoff', 'us_allotment', 'us_equity_change',
