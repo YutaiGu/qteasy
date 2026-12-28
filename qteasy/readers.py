@@ -151,7 +151,8 @@ def _target_quarter(frame, target, market, income):
 def reference(table, symbols=None, start=None, end=None) -> pd.DataFrame:
     """参考表：证券清单、行业、指数成分权重、交易日历、美债收益率。
     symbols：代码或代码列表，不传为全部；按 ts_code 筛，没有这一列的：申万行业、指数权重按 index_code，日历按 exchange。
-    start/end：YYYYMMDD，两端包含，可只给一头；只有日历、指数权重、美债有日期。
+    start/end：YYYYMMDD，两端包含，可只给一头；只有日历、指数权重、美债、申万行业归属(按纳入日期)有日期。
+    申万行业归属一只股票按时间多行：某天的行业 = in_date 不晚于那天的最后一行，out_date 是最后一天，空为现在。
     证券清单一只一行，只给现在的代码，改掉的旧代码、已退市的不给；delisted_stock_basic 是退市的。百分比为小数。返回表定义的列，去掉 internal。"""
     _check(table, REFERENCE_TABLES, 'original', None)
     from qteasy import QT_DATA_SOURCE as ds

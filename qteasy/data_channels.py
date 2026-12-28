@@ -2016,8 +2016,8 @@ TUSHARE_API_MAP = {
     'top_inst':
         ['top_inst', 'trade_date', 'trade_date', '19901211', '', '', ''],
 
-    'sw_industry_detail':  # [已审 20261012] 不传行业码一次返回全部成分(含历史剔除)，无日期参数，offset 翻页取全(稳定，越界返回空页)
-        ['index_member_all', 'none', 'none', 'none', '', 'C', ''],
+    'sw_industry_detail':  # [已审 20261228] is_new：Y 现在的、N 以前的，不传只给 Y(实测)；无日期参数，offset 翻页取全(稳定，越界返回空页)
+        ['index_member_all', 'is_new', 'list', 'Y,N', '', 'C', ''],
 
     'block_trade':
         ['block_trade', 'trade_date', 'trade_date', '20100101', '', '', ''],

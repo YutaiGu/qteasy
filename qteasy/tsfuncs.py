@@ -2908,7 +2908,8 @@ def top_inst(trade_date: str = None,
 def index_member_all(l1_code: str = None,
                      l2_code: str = None,
                      l3_code: str = None,
-                     ts_code: str = None, **_):   # C 行附带 start/end，用不上
+                     ts_code: str = None,
+                     is_new: str = None, **_):   # C 行附带 start/end，用不上
     """ 获取申万行业分类明细(成分股)
 
     Parameters
@@ -2921,6 +2922,8 @@ def index_member_all(l1_code: str = None,
         三级行业代码
     ts_code: str
         股票代码
+    is_new: str
+        Y 现在的，N 以前的
 
     Returns
     -------
@@ -2943,7 +2946,7 @@ def index_member_all(l1_code: str = None,
     while True:
         page = guard('index_member_all', dict(ts_code=ts_code), lambda ts_code:
                      pro.index_member_all(l1_code=l1_code, l2_code=l2_code, l3_code=l3_code, ts_code=ts_code,
-                                          offset=offset))
+                                          is_new=is_new, offset=offset))
         if page.empty:
             break
         pages.append(page)
