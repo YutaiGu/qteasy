@@ -1706,8 +1706,11 @@ TUSHARE_API_MAP = {
     # 'us_stock_basic':  # tsfuncs
     #     ['us_stock_basic', 'none', 'none', 'none', '', 'C', '6000'],
 
-    'stock_names':
-        ['namechange', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '300'],
+    'delisted_stock_basic':  # [已审 20261128] 与 stock_basic 同一个接口
+        ['delisted_stock_basic', 'list_status', 'list', 'D', '', 'C', ''],
+
+    'stock_names':  # [已审 20261227] namechange：start_date/end_date 按 ann_date 过滤、两端包含(实测)；不传区间，一次取全部历史(含退市)，offset 翻页取全(稳定，越界返回空页)
+        ['stock_names', 'none', 'none', 'none', '', 'C', ''],
 
     'stock_company':
         ['stock_company', 'exchange', 'list', 'SSE, SZSE, BSE', '', '', ''],
@@ -1721,8 +1724,8 @@ TUSHARE_API_MAP = {
     'money_flow':
         ['moneyflow', 'trade_date', 'trade_date', '20000101', '', '', ''],
 
-    'stock_limit':  # start date verified
-        ['stk_limit', 'trade_date', 'trade_date', '20070101', '', '', ''],
+    'stock_limit':  # [已审 20261227] 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
+        ['stk_limit', 'trade_date', 'trade_date', '20070104', '', 'C', ''],
 
     'stock_suspend':
         ['suspend_d', 'trade_date', 'trade_date', '20000101', '', '', ''],
@@ -1922,6 +1925,10 @@ TUSHARE_API_MAP = {
     'stock_indicator':  # [已审 20261012] daily_basic 全市场按交易日 offset 翻页取全(稳定，越界返回空页)
         [['daily_basic', 'trade_date', 'trade_date', '19990101', '', 'C', ''],
          ['daily_basic', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
+
+    'holder_number':  # [已审 20261227] stk_holdernumber(2000 积分)：start_date/end_date 按公告日过滤、两端包含(实测)
+        [['holder_number', 'none', 'none', 'none', '', 'Y', ''],
+         ['holder_number', 'ts_code', 'table_index', 'stock_basic', '', 'Y', '']],
 
     'stock_indicator2':
         ['bak_daily', 'trade_date', 'trade_date', '19990101', '', '', ''],

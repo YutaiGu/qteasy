@@ -15,7 +15,7 @@ import pandas as pd
 import tushare as ts
 
 from qteasy.__init__ import logger_core, QT_CONFIG
-from qteasy.api_guard import guard, cached_request
+from qteasy.api_guard import guard, cached_request, is_full
 from qteasy.datatables import get_built_in_table_schema
 
 from qteasy.utilfuncs import (
@@ -137,6 +137,31 @@ def _concat_pages(pages: list, empty=None) -> pd.DataFrame:
         return pd.DataFrame() if empty is None else empty
     columns = list(dict.fromkeys(c for page in pages for c in page.columns))
     return pd.concat(filled, ignore_index=True).reindex(columns=columns)
+
+
+def _all_pages(api: str, params: dict, fields: str) -> pd.DataFrame:
+    """offset 翻到空页取全(接口须实测翻页稳定、越界返回空页)，页大小由接口默认，偏移按实际返回行数推进"""
+    pro = ts.pro_api()
+    pages, offset = [], 0
+    while True:
+        page = guard(api, params, lambda **kwargs: getattr(pro, api)(**kwargs, fields=fields, offset=offset))
+        if page.empty:
+            return _concat_pages(pages, page)
+        pages.append(page)
+        offset += len(page)
+
+
+def delisted_stock_basic(list_status: str, **_) -> pd.DataFrame:   # C 行附带 start/end，用不上
+    """A 股退市股票基本信息：全部退市的，结构同 stock_basic 表里退市的行"""
+    res = _all_pages('stock_basic', dict(list_status=list_status), 'ts_code,name,market,exchange,list_date,delist_date')
+    if res.empty:
+        raise RuntimeError(f'stock_basic returned no stock with list_status {list_status}')
+    return res.rename(columns={'delist_date': 'end_date'}).assign(start_date=res['list_date'], cur_code=res['ts_code'])
+
+
+def stock_names(**_) -> pd.DataFrame:
+    """A 股曾用名，全部历史：改名时上一个名字的截止日也变，只取窗口内公告的会漏掉它"""
+    return _all_pages('namechange', {}, 'ts_code,start_date,name,end_date,ann_date,change_reason')
 
 
 def stock_basic(**_):  # C 行附带 start/end，用不上：基本信息只看此刻
@@ -490,21 +515,15 @@ def moneyflow(ts_code: str = None,
 
 
 # New, 涨跌停价格!
-def stk_limit(ts_code: str = None,
-              trade_date: str = None,
-              start: str = None,
-              end: str = None) -> pd.DataFrame:
-    """ 获取个股涨跌停价格
-    """
-    fields = "ts_code, trade_date, pre_close, up_limit, down_limit"
+def stk_limit(ts_code: str = None, trade_date: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """A 股涨跌停价：全市场单日翻页取全，其余按日期范围"""
+    fields = 'ts_code,trade_date,up_limit,down_limit'
+    if trade_date and not ts_code:
+        return _all_pages('stk_limit', dict(trade_date=trade_date), fields)
     pro = ts.pro_api()
-    res = guard('stk_limit', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
-                lambda ts_code, trade_date, start, end:
-                pro.stk_limit(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end, fields=fields))
-    logger_core.info(f'downloaded {len(res)} rows of data from tushare'
-                     f' table stock_limit with ts_code={ts_code}, trade_date={trade_date}'
-                     f'start_date={start}, end_date={end}')
-    return res
+    return guard('stk_limit', dict(ts_code=ts_code, trade_date=trade_date, start=start, end=end),
+                 lambda ts_code, trade_date, start, end:
+                 pro.stk_limit(ts_code=ts_code, trade_date=trade_date, start_date=start, end_date=end, fields=fields))
 
 
 # New, 停复牌信息!
@@ -2433,6 +2452,37 @@ def disclosure_date(ts_code: str = None, start: str = None, end: str = None, **_
         pages.append(page)
         offset += len(page)
     return _concat_pages(pages, page)
+
+
+def holder_number(ts_code: str = None, start: str = None, end: str = None) -> pd.DataFrame:
+    """A 股股东人数(stk_holdernumber)：每天一个数，那天已知的最新一次；start/end 按公告日。
+
+    trade_date = 公告日；截止日比公告日还晚的(新股上市前一天公告上市日的户数)取截止日。同一天有几个的留截止日最新的
+    (年报、一季报常同一天出)；截止日比之前已知的还早的是补发的旧数，不要；人数为空的不要。"""
+    from qteasy import QT_DATA_SOURCE
+    if start is not None:
+        start = regulate_date_format(start, force_format='%Y%m%d')
+    if end is not None:
+        end = regulate_date_format(end, force_format='%Y%m%d')
+    pro = ts.pro_api()
+    res = guard('stk_holdernumber', dict(ts_code=ts_code, start=start, end=end), lambda ts_code, start, end:
+                pro.stk_holdernumber(ts_code=ts_code, start_date=start, end_date=end,
+                                     fields='ts_code,ann_date,end_date,holder_num'))
+    res = res.dropna(subset=['holder_num'])
+    if res.empty:
+        return pd.DataFrame()
+    dates = res[['ann_date', 'end_date']].apply(pd.to_datetime)
+    res = res.assign(end_date=dates['end_date'], trade_date=dates.max(axis=1))
+    res = res.sort_values(['ts_code', 'trade_date', 'end_date']).drop_duplicates(['ts_code', 'trade_date'], keep='last')
+    newest = res.groupby('ts_code')['end_date'].cummax()
+    if not is_full():
+        known = QT_DATA_SOURCE.read_security_data('holder_number', shares=sorted(set(res['ts_code'])),
+                                                  end=f'{pd.Timestamp(start) - pd.Timedelta(days=1):%Y%m%d}',
+                                                  primary_key_in_index=False)
+        if not known.empty:
+            before = pd.to_datetime(known['end_date']).groupby(known['ts_code']).max()
+            newest = newest.combine(res['ts_code'].map(before), max)
+    return res.loc[res['end_date'] >= newest, ['ts_code', 'trade_date', 'holder_num', 'end_date']]
 
 
 def forecast(ts_code: str = None,

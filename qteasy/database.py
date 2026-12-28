@@ -1684,14 +1684,15 @@ class DataSource:
                            end: str = None,
                            primary_key_in_index: bool = True,
                            relabel: bool = False,
+                           basic: str = None,
                            ) -> pd.DataFrame:
         """ 按证券读：参数同 read_table_data，shares 里每只证券用过的各个代码按基本信息表(多行结构，见
         DOWNLOAD_DESIGN #9)拼起来。别的证券用这个代码的时段不要；同一天几个代码都有(数据源把旧代码时期的也放在
         新代码下)，只取那天正在用的代码的行；上市前的不追踪；已退市的到退市日为止。每行的 ts_code 照表里存的；relabel=True 时改成请求的代码，
         供按代码分组、不写回的调用方用。shares 为 None 时是基本信息表里的全部证券，逐只同样处理，relabel 标成现在的代码。
-        基本信息表里没有的代码没有维护，传不传都不返回。表是基本信息表、或对应的基本信息表不是多行结构时，同 read_table_data。
+        basic：代码在哪张基本信息表里找，不传是这张表所属市场的。基本信息表里没有的代码没有维护，传不传都不返回。表是基本信息表、或对应的基本信息表不是多行结构时，同 read_table_data。
         """
-        basic = self._security_basic(table)
+        basic = basic or self._security_basic(table)
         if basic is None:
             return self.read_table_data(table, shares=shares, start=start, end=end,
                                         primary_key_in_index=primary_key_in_index)

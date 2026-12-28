@@ -160,6 +160,9 @@ TABLE_MASTERS = {
     'stock_basic':
         ['stock_basic', '股票基本信息', 'basics', 'E', 'none', '', '', ''],
 
+    'delisted_stock_basic':
+        ['delisted_stock_basic', '退市股票基本信息', 'basics', 'E', 'none', '', '', ''],
+
     'hk_stock_basic':
         ['hk_stock_basic', '港股基本信息', 'basics', 'E-HK', 'none', '', '', ''],
 
@@ -186,7 +189,7 @@ TABLE_MASTERS = {
         ['money_flow', '资金流向', 'data', 'E', 'd', '', '', ''],
 
     'stock_limit':  # New, 涨跌停价格!
-        ['stock_limit', '涨跌停价格', 'data', 'E,FD', 'd', '', '', ''],
+        ['stock_limit', '涨跌停价格', 'data', 'E', 'd', '', '', ''],
 
     'stock_suspend':  # New, 停复牌信息!
         ['stock_suspend', '停复牌信息', 'events', 'E', 'd', '', '', ''],
@@ -530,6 +533,9 @@ TABLE_MASTERS = {
     'stock_indicator':
         ['stock_indicator', '股票技术指标', 'data', 'E', 'd', '', '', ''],
 
+    'holder_number':
+        ['holder_number', 'A股股东人数', 'data', 'E', 'd', '', '', ''],
+
     'stock_indicator2':
         ['stock_indicator2', '股票技术指标备用表', 'data', 'E', 'd', '', '', ''],
 
@@ -709,18 +715,18 @@ TABLE_SCHEMA = {
                         'enname', 'cnspell', 'market', 'exchange', 'curr_type', 'is_hs', 'list_date', 'cur_code', 'src_error',
                         'in_pool', 'stock_daily', 'stock_adj_factor', 'stock_indicator', 'income', 'balance', 'cashflow',
                         'forecast', 'express', 'disclosure_date', 'report_rc', 'dividend', 'split', 'equity_change', 'fina_mainbz',
-                        'stock_conv_factor'],
+                        'stock_conv_factor', 'holder_number'],
          'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(6)', 'varchar(20)', 'varchar(10)', 'varchar(10)', 'text',
                         'text', 'varchar(40)', 'varchar(6)', 'varchar(6)', 'varchar(6)', 'varchar(2)', 'date', 'varchar(20)',
-                        'varchar(1)'] + ['varchar(1)'] * 16,
+                        'varchar(1)'] + ['varchar(1)'] * 17,
          'remarks':    ['证券代码', '起始日', '截止日(空为现在的行；退市的为退市日)', '股票代码', '股票名称', '地域', '所属行业',
                         '股票全称', '英文全称', '拼音缩写', '市场类型', '交易所代码', '交易货币', '是否沪深港通',
                         '上市日期(改代码后 tushare 沿用旧代码的)', '现代码(同一只证券各行相同)',
                         '源错(Y：手动查实数据源记错，这个代码没真用过，只是数据存在它下面)',
-                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 15,
+                        '在股票池(Y：下载；N：锁住，DOWNLOAD_DESIGN #10)'] + ['全量标记(Y：这一行的代码全量下过，列名 = 表名)'] * 16,
          'kinds':      dict.fromkeys(['end_date', 'cur_code', 'src_error', 'in_pool', 'stock_daily', 'stock_adj_factor', 'stock_indicator',
                                       'income', 'balance', 'cashflow', 'forecast', 'express', 'disclosure_date', 'report_rc',
-                                      'dividend', 'split', 'equity_change', 'fina_mainbz', 'stock_conv_factor'], ('internal', 1)),
+                                      'dividend', 'split', 'equity_change', 'fina_mainbz', 'stock_conv_factor', 'holder_number'], ('internal', 1)),
          'prime_keys': [0, 1]
          },
 
@@ -830,9 +836,17 @@ TABLE_SCHEMA = {
          'prime_keys': [0, 1]
         },
 
+    'delisted_stock_basic':  # A 股退市股票基本信息表：全部退市的，结构同 stock_basic 里退市的行；只在全量时下载。stock_basic 的退市是不再维护的状态
+        {'columns':    ['ts_code', 'start_date', 'end_date', 'name', 'market', 'exchange', 'list_date', 'cur_code'],
+         'dtypes':     ['varchar(20)', 'date', 'date', 'varchar(20)', 'varchar(6)', 'varchar(6)', 'date', 'varchar(20)'],
+         'remarks':    ['证券代码', '起始日(上市日)', '退市日', '股票名称', '市场类型', '交易所代码', '上市日期', '现代码(同证券代码)'],
+         'kinds':      dict.fromkeys(['start_date', 'cur_code'], ('internal', 1)),
+         'prime_keys': [0, 1]
+         },
+
     'name_changes':  # 股票名称变更表
         {'columns':    ['ts_code', 'start_date', 'name', 'end_date', 'ann_date', 'change_reason'],
-         'dtypes':     ['varchar(9)', 'date', 'varchar(8)', 'date', 'date', 'text'],
+         'dtypes':     ['varchar(20)', 'date', 'varchar(20)', 'date', 'date', 'text'],
          'remarks':    ['证券代码', '开始日期', '证券名称', '结束日期', '公告日期', '变更原因'],
          'prime_keys': [0, 1]
          },
@@ -892,10 +906,10 @@ TABLE_SCHEMA = {
          'prime_keys':  [0, 1]
          },
 
-    'stock_limit':  # New, 涨跌停价格!
-        {'columns':     ["ts_code", "trade_date", "pre_close", "up_limit", "down_limit"],
-         'dtypes':      ["varchar(10)", "date", "float", "float", "float"],
-         'remarks':     ["TS股票代码", "交易日期", "昨日收盘价", "涨停价", "跌停价"],
+    'stock_limit':  # 涨跌停价格：停牌的也有；不设涨跌停的日子(新股头几天、退市整理首日)数据源给 99999 以上和 0.01
+        {'columns':     ["ts_code", "trade_date", "up_limit", "down_limit"],
+         'dtypes':      ["varchar(20)", "date", "double", "double"],
+         'remarks':     ["TS股票代码", "交易日期", "涨停价", "跌停价"],
          'prime_keys':  [0, 1]
          },
 
@@ -1694,6 +1708,13 @@ TABLE_SCHEMA = {
                         '股息率(TTM)(%)', '总股本(万股)', '流通股本(万股)', '自由流通股本(万)',
                         '总市值(万元)', '流通市值(万元)'],
          'kinds':      {'close': ('per_share', 1), 'turnover_rate': ('pct', 1), 'turnover_rate_f': ('pct', 1), 'dv_ratio': ('pct', 1), 'dv_ttm': ('pct', 1), 'total_share': ('share', 10000), 'float_share': ('share', 10000), 'free_share': ('share', 10000), 'total_mv': ('money', 10000), 'circ_mv': ('money', 10000)},
+         'prime_keys': [0, 1]
+         },
+
+    'holder_number':  # A 股股东人数：某天已知的最新一次，有新公布才有一行，某天的值 = 那天及之前最近一行
+        {'columns':    ['ts_code', 'trade_date', 'holder_num', 'end_date'],
+         'dtypes':     ['varchar(9)', 'date', 'int', 'date'],
+         'remarks':    ['证券代码', '从哪天起知道(公告日，截止日更晚的为截止日)', '股东人数(户)', '人数的截止日'],
          'prime_keys': [0, 1]
          },
 

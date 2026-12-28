@@ -11,7 +11,7 @@ from qteasy.utilfuncs import annual_end_of, calendar_quarter, forecast_annual_en
 
 FIRST, LAST = '19000101', '21001231'
 MARKET_CURRENCY = {'cn': 'CNY', 'hk': 'HKD', 'us': 'USD', 'us_fund': 'USD'}
-EVENT_TABLES = ['stock_indicator', 'hk_stock_indicator', 'us_stock_indicator',
+EVENT_TABLES = ['stock_indicator', 'hk_stock_indicator', 'us_stock_indicator', 'holder_number', 'stock_limit', 'stock_names',
                 'split', 'dividend', 'allotment', 'equity_change',
                 'hk_split', 'hk_dividend', 'hk_allotment', 'hk_spinoff', 'hk_equity_change',
                 'us_split', 'us_dividend', 'us_spinoff', 'us_allotment', 'us_equity_change',
@@ -22,6 +22,7 @@ STATEMENT_TABLES = ['income', 'balance', 'cashflow', 'hk_income', 'hk_balance', 
                     'fina_mainbz', 'hk_mainbz', 'us_mainbz', 'express', 'disclosure_date', 'hk_earnings', 'us_earnings']
 KLINE_TABLES = {   # 资产: ({频率: 原始价表}, 复权表)
     'stock':        ({'d': 'stock_daily'}, 'stock_adj_factor'),
+    'delisted_stock': ({'d': 'stock_daily'}, 'stock_adj_factor'),
     'index':        ({'d': 'index_daily', '1min': 'index_1min'}, None),
     'global_index': ({'d': 'global_index_daily'}, None),
     'us_stock':     ({'d': 'us_stock_daily'}, 'us_stock_adj_factor'),
@@ -30,9 +31,10 @@ KLINE_TABLES = {   # 资产: ({频率: 原始价表}, 复权表)
     'crypto':       ({'d': 'crypto_daily', '1min': 'crypto_1min'}, None),
     'fx':           ({'d': 'fx_daily'}, None),
 }
+KLINE_BASIC = {'delisted_stock': 'delisted_stock_basic'}   # 资产: 代码在哪张基本信息表里找；没写的是表所属市场的
 PRICES = ['open', 'high', 'low', 'close']
 ESTIMATE_TABLES = ['estimates', 'estimates_fmp', 'hk_estimates', 'us_estimates', 'report_rc', 'forecast']
-REFERENCE_TABLES = ['stock_basic', 'hk_stock_basic', 'us_stock_basic', 'us_fund_basic', 'index_basic', 'global_index_basic',
+REFERENCE_TABLES = ['stock_basic', 'delisted_stock_basic', 'hk_stock_basic', 'us_stock_basic', 'us_fund_basic', 'index_basic', 'global_index_basic',
                     'fx_basic', 'crypto_basic', 'sw_industry_basic', 'sw_industry_detail', 'index_weight',
                     'trade_calendar', 'hk_trade_calendar', 'us_trade_calendar', 'us_treasury']
 AS_OF = {'express': 'ann_date', 'forecast': 'ann_date', 'hk_earnings': 'updated', 'us_earnings': 'updated'}   # 日期主键是报告期的表：数字是哪天的
@@ -56,7 +58,7 @@ def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) 
     table = tables[freq]
     time = _date_key(table)
     frame = ds.read_security_data(table, shares=symbol, start=_day(start or FIRST), end=f'{pd.Timestamp(end or LAST):%Y-%m-%d} 23:59:59',
-                                  primary_key_in_index=False)
+                                  primary_key_in_index=False, basic=KLINE_BASIC.get(asset))
     if frame.empty:
         return pd.DataFrame(columns=[*PRICES, 'vol', 'amount'], index=pd.DatetimeIndex([], name=time))
     frame = frame[[c for c in _columns(table) if c in frame.columns]].reindex(columns=[time, *PRICES, 'vol', 'amount'])
@@ -66,7 +68,7 @@ def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) 
     if adj != 'none' and adj_table is not None:
         days = frame.index.normalize()   # 分钟线取所在交易日的因子：除权日开盘起生效
         base = pd.Timestamp(base) if base else pd.Timestamp.today() if adj == 'f' else days[0]
-        ratio = ds.read_security_data(adj_table, shares=symbol, primary_key_in_index=False)
+        ratio = ds.read_security_data(adj_table, shares=symbol, primary_key_in_index=False, basic=KLINE_BASIC.get(asset))
         if not ratio.empty:
             ratio = ratio.set_index(pd.to_datetime(ratio['trade_date']))['adj_ratio'].astype(float).sort_index()
             factor = np.concatenate([[1.0], ratio.cumprod()])   # 累计因子：到那天为止(含)各除权日比率连乘，之前没有的为 1
@@ -75,27 +77,28 @@ def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) 
     return frame
 
 
-def events(symbols, table, start=None, end=None, adjust='original', currency=None) -> pd.DataFrame:
+def events(symbols, table, start=None, end=None, adjust='original', currency=None, basic=None) -> pd.DataFrame:
     """事件和每日指标：一张表、几只证券、一段日期。
     symbols：代码或代码列表；start/end：YYYYMMDD，两端包含，按表的日期主键(ex_date / change_date / trade_date)，可只给一头。
     adjust：'original' 当天的值；'latest' 股数 × F、每股 ÷ F，按之后的拆股、配股换到今天(基金只有拆股)。
     currency：None 不换(各行按自己的币种，没有币种列的是市场币种)；传了就把每股金额、金额换成它(utilfuncs.to_currency)，
+    basic：代码在哪张基本信息表里找，不传是表所属市场的；退市股传 'delisted_stock_basic'，只能用 adjust='original'(没有换算因子)。
     currency 列改成它；没有汇率的置空。单位：股数为股，金额为元，百分比为小数。返回表定义的列(去掉 split_factor)，
     ts_code 标成请求的代码。"""
-    _check(table, EVENT_TABLES, adjust, currency)
+    _check(table, EVENT_TABLES, adjust, currency, basic)
     from qteasy import QT_DATA_SOURCE as ds
     columns = _columns(table)
     frame = ds.read_security_data(table, shares=symbols, start=_day(start or FIRST), end=_day(end or LAST),
-                                  primary_key_in_index=False, relabel=True)
+                                  primary_key_in_index=False, relabel=True, basic=basic)
     if frame.empty:
         return pd.DataFrame(columns=columns)
     return _standardise(frame[[c for c in columns if c in frame.columns]].reset_index(drop=True), table, adjust, currency)
 
 
-def estimates(symbols, table, start=None, end=None, adjust='original', currency=None) -> pd.DataFrame:
+def estimates(symbols, table, start=None, end=None, adjust='original', currency=None, basic=None) -> pd.DataFrame:
     """盈利预测：一张表、几只证券、一段观测日。
     symbols：代码或代码列表；start/end：YYYYMMDD，两端包含，可只给一头，按观测日(trade_date；report_rc 是 report_date，forecast 是 ann_date)。
-    adjust、currency、单位同 events：每股按观测日到今天的拆股、配股换，汇率按观测日。美港的 FMP 行来源不给币种，按财报的补。
+    adjust、currency、basic、单位同 events：每股按观测日到今天的拆股、配股换，汇率按观测日。美港的 FMP 行来源不给币种，按财报的补。
 
     quarter 是预测目标期截止的日历季度(Compustat 规则，见 calendar_quarter)；cumulative 1 = 财年初累计到这一季(美港都是全年)，
     0 = 单期。一期 = (quarter, cumulative)，不按 target_date 认：来源会改它(苹果 2027-09-30 → 2027-09-26)。
@@ -103,7 +106,7 @@ def estimates(symbols, table, start=None, end=None, adjust='original', currency=
     forecast 是公司自己的业绩预告，数字都是财年初累计，没有 period、cumulative。
     除 report_rc(逐篇研报)、forecast(每次公告一行)外，表里只记变化：某天的预期 = 那天及之前每一期最后一条；已披露的期留着披露前最后一版。
     返回表定义的列加 quarter，去掉 split_factor 和来源的财年。"""
-    _check(table, ESTIMATE_TABLES, adjust, currency)
+    _check(table, ESTIMATE_TABLES, adjust, currency, basic)
     from qteasy import QT_DATA_SOURCE as ds
     schema = get_built_in_table_schema(table)[0]
     date = _date_key(table)
@@ -112,7 +115,7 @@ def estimates(symbols, table, start=None, end=None, adjust='original', currency=
     at = columns.index(date) + 1
     columns[at:at] = ['quarter', *label]
     naming = {c: 'period' for c in label}
-    frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
+    frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True, basic=basic)
     if frame.empty:
         return pd.DataFrame(columns=columns).rename(columns=naming)
     frame = frame.reset_index(drop=True)
@@ -149,7 +152,7 @@ def reference(table, symbols=None, start=None, end=None) -> pd.DataFrame:
     """参考表：证券清单、行业、指数成分权重、交易日历、美债收益率。
     symbols：代码或代码列表，不传为全部；按 ts_code 筛，没有这一列的：申万行业、指数权重按 index_code，日历按 exchange。
     start/end：YYYYMMDD，两端包含，可只给一头；只有日历、指数权重、美债有日期。
-    证券清单一只一行，只给现在的代码，改掉的旧代码、已退市的不给。百分比为小数。返回表定义的列，去掉 internal。"""
+    证券清单一只一行，只给现在的代码，改掉的旧代码、已退市的不给；delisted_stock_basic 是退市的。百分比为小数。返回表定义的列，去掉 internal。"""
     _check(table, REFERENCE_TABLES, 'original', None)
     from qteasy import QT_DATA_SOURCE as ds
     names, dtypes, primary_key, pk_dtypes = get_built_in_table_schema(table)
@@ -168,7 +171,7 @@ def reference(table, symbols=None, start=None, end=None) -> pd.DataFrame:
         return pd.DataFrame(columns=columns)
     if symbols is not None and code != key:
         frame = frame[frame[code].isin(str_to_list(symbols) if isinstance(symbols, str) else symbols)]
-    if current:
+    if current and 'end_date' not in columns:   # 退市清单给退市日，全部行都要
         frame = frame[frame['end_date'].isna()]
     frame = frame[columns].reset_index(drop=True)
     _to_base_unit(frame, get_table_kinds(table))
@@ -202,12 +205,14 @@ def _standardise(frame, table, adjust, currency):
     return frame
 
 
-def statements(symbols, table, start=None, end=None, form='q', adjust='original', currency=None, version='latest') -> pd.DataFrame:
+def statements(symbols, table, start=None, end=None, form='q', adjust='original', currency=None, version='latest',
+               basic=None) -> pd.DataFrame:
     """三大报表和其他按报告期存的表：一张表、几只证券，每家公司每个财季一行，来源已合并。主营构成每个财季每个项目一行。
     symbols：代码或代码列表；start/end：日历季度 'YYYYQn'(Compustat 规则，见 calendar_quarter)，两端包含，可只给一头；整段历史都读出来算好，最后才按它截。
     form：'q' 单期(这一季；只出半年报的公司是这半年)；'ytd' 财年初累计到这一季。资产负债表是期末数，不分。
     adjust：'original' 披露时的值；'latest' 股数 × F、每股 ÷ F，按之后的拆股、配股换到今天。
     currency：不传为市场币种(CNY / HKD / USD)。金额、每股按期间日均汇率换，期末、期初余额按当天汇率；没有汇率的置空。
+    basic 同 events。
     version：'latest' 每季一行，最新修订的一版；'all' 改过的季多给一行原版，多一列 version：'only' 没改过，'first' 原版(最早披露的)，
     'latest' 新版；filing_date 是各自的披露日。不同版本的数不相减：披露这一期时上一期已经改过的列，原版没有这一季的单季，留空。
     披露日不同才算两版；同一天的多行是来源自己的更正，取最后一行。只有 A 股三大报表存了旧版本，其他表传 'all' 报错。
@@ -221,7 +226,7 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
 
     express、disclosure_date、hk_earnings、us_earnings 一期只有一行，照表返回，只加 quarter、换单位；form 不起作用，express 是财年初
     累计。口径、汇率按数字的日期(AS_OF)；currency 不传时 express 是 CNY，财报日历是市场币种。"""
-    _check(table, STATEMENT_TABLES, adjust, currency)
+    _check(table, STATEMENT_TABLES, adjust, currency, basic)
     if form not in ('q', 'ytd'):
         raise ValueError(f"form 只能是 'q' 或 'ytd'：{form}")
     if version not in ('latest', 'all'):
@@ -231,10 +236,10 @@ def statements(symbols, table, start=None, end=None, form='q', adjust='original'
     if version == 'all' and 'f_ann_date' not in names:
         raise ValueError(f'{table} 没有存旧版本')
     if 'cumulative' not in names:
-        return _as_stored(symbols, table, first, last, adjust, currency)
+        return _as_stored(symbols, table, first, last, adjust, currency, basic)
     from qteasy import QT_DATA_SOURCE as ds
     filing, head, values = _layout(table)
-    rows = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
+    rows = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True, basic=basic)
     if rows.empty:
         return pd.DataFrame(columns=head + values + (['version'] if version == 'all' else []))
     rows = rows.rename(columns={filing: 'filing_date', 'curr_type': 'currency'})
@@ -302,13 +307,13 @@ def _by_quarter(rows, table, form, adjust, currency, first, last, versions=None)
     return pd.concat([out[head], merged[values]], axis=1)[keep].reset_index(drop=True)
 
 
-def _as_stored(symbols, table, first, last, adjust, currency):
+def _as_stored(symbols, table, first, last, adjust, currency, basic):
     """一期只有一行、没有单期 / 累计之分的表(快报、财报日历)：照表返回，加 quarter"""
     from qteasy import QT_DATA_SOURCE as ds
     columns = _columns(table)
     at = columns.index('end_date') + 1
     head = [*columns[:at], 'quarter', *columns[at:]]
-    frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True)
+    frame = ds.read_security_data(table, shares=symbols, primary_key_in_index=False, relabel=True, basic=basic)
     if frame.empty:
         return pd.DataFrame(columns=head)
     frame, market = _to_dates(frame.reset_index(drop=True), table), _market(table)
@@ -465,12 +470,14 @@ def _date_key(table: str) -> str:
     return next(k for k, t in zip(primary_key, dtypes) if t in ('date', 'datetime'))
 
 
-def _check(table, tables, adjust, currency):
+def _check(table, tables, adjust, currency, basic=None):
     """各读取函数共有的参数"""
     if table not in tables:
         raise ValueError(f'表可选 {tables}：{table}')
     if adjust not in ('original', 'latest'):
         raise ValueError(f"adjust 只能是 'original' 或 'latest'：{adjust}")
+    if basic == 'delisted_stock_basic' and adjust == 'latest':
+        raise ValueError("退市股没有换算因子，adjust 只能是 'original'")
     if currency is not None and not re.fullmatch(r'[A-Z]{3}', currency):
         raise ValueError(f'currency 是三个大写字母的币种代码：{currency}')
 
