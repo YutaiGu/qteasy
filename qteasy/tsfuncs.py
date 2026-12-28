@@ -2471,7 +2471,7 @@ def holder_number(ts_code: str = None, start: str = None, end: str = None) -> pd
     res = res.dropna(subset=['holder_num'])
     if res.empty:
         return pd.DataFrame()
-    dates = res[['ann_date', 'end_date']].apply(pd.to_datetime)
+    dates = res[['ann_date', 'end_date']].apply(lambda col: pd.to_datetime(col.str.strip()))   # 源的日期偶尔带空格
     res = res.assign(end_date=dates['end_date'], trade_date=dates.max(axis=1))
     res = res.sort_values(['ts_code', 'trade_date', 'end_date']).drop_duplicates(['ts_code', 'trade_date'], keep='last')
     newest = res.groupby('ts_code')['end_date'].cummax()
