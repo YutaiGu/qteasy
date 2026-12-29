@@ -42,11 +42,11 @@ PERIOD_END = {'Q1': '0331', 'Q2': '0630', 'Q3': '0930', 'Y': '1231'}   # report_
 
 
 def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) -> pd.DataFrame:
-    """一个代码的 K 线。asset、freq 见 KLINE_TABLES；start/end：YYYYMMDD，两端包含，可只给一头。
+    """K 线。symbol：一个代码，或代码列表(同一类资产)。asset、freq 见 KLINE_TABLES；start/end：YYYYMMDD，两端包含，可只给一头。
     adj：'none' 原始价，'f' 前复权，'b' 后复权；只调开高低收。库里只存原始价，复权在这里算。
     base：复权基准日，这天的价格不变。不传时前复权是今天，后复权是读到的第一根；分段读同一只时各段要传同一个。
     单位：成交量为股，成交额为元(各市场本币)，表里没有或单位不明的为空。
-    返回以 trade_date / trade_time 为索引的 open/high/low/close/vol/amount。"""
+    返回以 trade_date / trade_time 为索引的 open/high/low/close/vol/amount；传列表时索引是 (ts_code, 时间)，复权各只算各的。"""
     if asset not in KLINE_TABLES:
         raise ValueError(f'asset 可选 {list(KLINE_TABLES)}：{asset}')
     tables, adj_table = KLINE_TABLES[asset]
@@ -57,24 +57,38 @@ def kline(symbol, asset, freq='d', start=None, end=None, adj='none', base=None) 
     from qteasy import QT_DATA_SOURCE as ds
     table = tables[freq]
     time = _date_key(table)
+    index = time if isinstance(symbol, str) else ['ts_code', time]
     frame = ds.read_security_data(table, shares=symbol, start=_day(start or FIRST), end=f'{pd.Timestamp(end or LAST):%Y-%m-%d} 23:59:59',
-                                  primary_key_in_index=False, basic=KLINE_BASIC.get(asset))
+                                  primary_key_in_index=False, relabel=True, basic=KLINE_BASIC.get(asset))
     if frame.empty:
-        return pd.DataFrame(columns=[*PRICES, 'vol', 'amount'], index=pd.DatetimeIndex([], name=time))
-    frame = frame[[c for c in _columns(table) if c in frame.columns]].reindex(columns=[time, *PRICES, 'vol', 'amount'])
+        empty = pd.DataFrame(columns=['ts_code', time, *PRICES, 'vol', 'amount']).astype({time: 'datetime64[ns]'})
+        return empty.set_index(index)[[*PRICES, 'vol', 'amount']]
+    frame = frame[[c for c in _columns(table) if c in frame.columns]].reindex(columns=['ts_code', time, *PRICES, 'vol', 'amount'])
     _to_base_unit(frame, {c: v for c, v in get_table_kinds(table).items() if c in frame.columns})
     frame[time] = pd.to_datetime(frame[time])
-    frame = frame.sort_values(time).set_index(time)
+    frame = frame.sort_values(['ts_code', time], ignore_index=True)
     if adj != 'none' and adj_table is not None:
-        days = frame.index.normalize()   # 分钟线取所在交易日的因子：除权日开盘起生效
-        base = pd.Timestamp(base) if base else pd.Timestamp.today() if adj == 'f' else days[0]
-        ratio = ds.read_security_data(adj_table, shares=symbol, primary_key_in_index=False, basic=KLINE_BASIC.get(asset))
-        if not ratio.empty:
-            ratio = ratio.set_index(pd.to_datetime(ratio['trade_date']))['adj_ratio'].astype(float).sort_index()
-            factor = np.concatenate([[1.0], ratio.cumprod()])   # 累计因子：到那天为止(含)各除权日比率连乘，之前没有的为 1
-            at = lambda day: factor[ratio.index.searchsorted(day, side='right')]
-            frame[PRICES] = frame[PRICES].mul(at(days) / at(base), axis=0)
-    return frame
+        ratios = ds.read_security_data(adj_table, shares=symbol, primary_key_in_index=False, relabel=True, basic=KLINE_BASIC.get(asset))
+        if not ratios.empty:
+            frame[PRICES] = frame[PRICES].mul(_adjustment(frame['ts_code'], frame[time], ratios, adj, base), axis=0)
+    return frame.set_index(index)[[*PRICES, 'vol', 'amount']]
+
+
+def _adjustment(codes, times, ratios, adj, base):
+    """每行价格要乘的数：累计因子 ÷ 基准日的累计因子。行按代码、时间排好；没有除权的代码为 1"""
+    result = np.ones(len(codes))
+    days = pd.DatetimeIndex(times).normalize()   # 分钟线取所在交易日的因子：除权日开盘起生效
+    ratios = ratios.assign(trade_date=pd.to_datetime(ratios['trade_date'])).sort_values('trade_date')
+    ratios = dict(list(ratios.groupby('ts_code')))
+    for code, rows in codes.groupby(codes).indices.items():
+        if code not in ratios:
+            continue
+        ratio = ratios[code].set_index('trade_date')['adj_ratio'].astype(float)
+        factor = np.concatenate([[1.0], ratio.cumprod()])   # 累计因子：到那天为止(含)各除权日比率连乘，之前没有的为 1
+        at = lambda day: factor[ratio.index.searchsorted(day, side='right')]
+        start = pd.Timestamp(base) if base else pd.Timestamp.today() if adj == 'f' else days[rows[0]]
+        result[rows] = at(days[rows]) / at(start)
+    return result
 
 
 def events(symbols, table, start=None, end=None, adjust='original', currency=None, basic=None) -> pd.DataFrame:
